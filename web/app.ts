@@ -2,6 +2,7 @@
 import { renderAnalyst } from "./analyst.js";
 import { renderProtocols } from "./protocols.js";
 import { renderHome } from "./home.js";
+import { renderStart } from "./start.js";
 import { renderPool } from "./pool.js";
 import { paintButton, renderWallet } from "./wallet.js";
 import type { Pool, PoolRisk, StockAsset } from "../lib/types.js";
@@ -135,7 +136,7 @@ async function renderStocks() {
 function route() {
   const [, view, arg] = location.hash.split("?")[0].split("/"); // a pool link may carry backtest settings after "?"
   document.querySelectorAll(".tabs a").forEach((a) => a.toggleAttribute("aria-current", false));
-  const tab = document.querySelector(`.tabs a[data-view="${view === "stocks" || view === "pools" || view === "analyst" || view === "protocols" ? view : view === "pool" || view === "wallet" ? "" : "home"}"]`);
+  const tab = document.querySelector(`.tabs a[data-view="${view}"]`);
   if (tab) tab.setAttribute("aria-current", "page");
   window.scrollTo(0, 0);
   if (view === "pool" && arg) renderPool(arg);
@@ -144,7 +145,8 @@ function route() {
   else if (view === "pools") renderPools();
   else if (view === "analyst") renderAnalyst();
   else if (view === "protocols") renderProtocols();
-  else renderHome();
+  else if (view === "market") renderHome();
+  else renderStart();
 }
 window.addEventListener("hashchange", route);
 route();

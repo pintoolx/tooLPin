@@ -475,3 +475,24 @@ h3.pair { margin: 24px 0 0; font-size: 16px; }
 .insights li.bad { border-color: var(--bad); }
 .stat.warn .value { color: var(--bad); }
 #wallet-picks button img { vertical-align: middle; margin-right: 6px; }
+
+/* Front door */
+.example .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px 24px; margin: 12px 0 16px; }
+.example .big { color: var(--ink); font-size: 40px; font-weight: 700; line-height: 1.1; margin: 6px 0; font-variant-numeric: tabular-nums; }
+.example .big.bad { color: var(--bad); }
+.paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
+.path h2 { font-size: 20px; margin: 4px 0 8px; }
+.path .actions { margin-top: 12px; }
+.path a.primary, .path a.secondary { text-decoration: none; display: inline-flex; align-items: center; }
+.find { display: flex; gap: 8px; align-items: end; margin-top: 8px; }
+.find .secondary { align-self: flex-end; }
+.example .big .grade { min-width: 48px; height: 48px; font-size: 26px; border-radius: 10px; box-shadow: 0 3px 0 var(--ink); }
+.found, .presets { list-style: none; margin: 12px 0 0; padding: 0; font-size: 14px; }
+.found li a.row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); color: inherit; text-decoration: none; }
+.found .who { display: flex; flex-direction: column; min-width: 0; }
+.found .who .muted { font-size: 12px; }
+.presets li { padding: 6px 0; border-top: 1px solid var(--line); }
+.found .grade-slot { min-width: 32px; display: inline-flex; justify-content: center; }
+.jump { display: flex; flex-wrap: wrap; gap: 8px; }
+.jump button { min-height: 32px; padding: 4px 12px; border: 2px solid var(--ink); border-radius: 999px; background: var(--bg); color: var(--ink); font: 600 13px/1.2 var(--font); cursor: pointer; }
+.jump button:hover { background: var(--ink); color: #eef3fb; }

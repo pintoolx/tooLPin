@@ -79,6 +79,8 @@ async function start() {
 }
 
 export async function renderAnalyst() {
+  // A link can carry a goal, e.g. #/analyst?deposit=1000&days=30&assets=major&appetite=low (the front page's presets).
+  for (const [k, v] of new URLSearchParams(location.hash.split("?")[1] ?? "")) if (k in goal) goal[k as keyof typeof goal] = v;
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">Analyst</span>

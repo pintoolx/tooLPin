@@ -59,7 +59,7 @@ export async function renderPool(address: string) {
   app.innerHTML = `<p class="muted" role="status">Loading pool…</p>`;
   let p: PoolDetail;
   try { p = await api<PoolDetail>(`/api/pool/${address}`); }
-  catch (e) { app.innerHTML = `<p><a href="#/">Back to the overview</a></p><div class="notice">Could not load this pool: ${esc(message(e))}</div>`; return; }
+  catch (e) { app.innerHTML = `<p><a href="#/market">Back to market today</a></p><div class="notice">Could not load this pool: ${esc(message(e))}</div>`; return; }
   if (!location.hash.startsWith(`#/pool/${address}`)) return;
   const c = p.chain, closed = c.kind === "closed", full = c.kind === "full" || c.kind === "unknown";
   const liq = p.liquidity;
@@ -85,13 +85,15 @@ export async function renderPool(address: string) {
   const ranges = full ? [["full", "Full range"]] : [["0.02", "2% each side"], ["0.05", "5% each side"], ["0.1", "10% each side"], ["0.2", "20% each side"], ["0.5", "50% each side"], ["full", "Full range"], ["custom", "Custom prices"]];
 
   app.innerHTML = `
-    <p><a href="${p.stock ? "#/stocks" : "#/"}">Back to ${p.stock ? "tokenized stocks" : "the overview"}</a></p>
+    <p><a href="${p.stock ? "#/stocks" : "#/market"}">Back to ${p.stock ? "tokenized stocks" : "market today"}</a></p>
     <section class="page-head">
       <div class="pool-title"><h1>${esc(p.name)}</h1><span class="chip accent">${esc(c.venue ?? p.dex.name)}</span><span class="chip">${MODEL[c.kind]}</span>${p.stock ? `<span class="chip accent">${esc(p.stock.type)}: ${esc(p.stock.symbol)}</span>` : ""} ${flags(p)}</div>
       <span class="mono">${esc(p.address)}</span>
-      ${p.flags.map((f) => `<div class="notice">${esc(f.text)}</div>`).join("")}
+      ${p.flags.map((f) => (f.id === "history" ? `<p class="muted">${esc(f.text)}</p>` : `<div class="notice">${esc(f.text)}</div>`)).join("")}
       ${c.note ? `<div class="notice ${closed ? "" : "info"}">${esc(c.note)}</div>` : ""}
     </section>
+    <nav class="jump" aria-label="On this page">${[["rating", "Rating"], ["stats", "Figures"], ["price-chart", "Price"], ["peers", "Other venues"], ["backtest", "Backtest"], ["forecast", "Forecast"]].filter(([id]) => id !== "rating" || !closed).map(([id, l]) => `<button type="button" data-jump="${id}">${l}</button>`).join("")}</nav>
+    ${closed ? "" : `<section class="panel" id="rating"><span class="eyebrow">Rating</span><h2>Is this pool worth an LP's capital?</h2><div id="rating-body"><p class="muted">Working out the rating from 90 days of candles and sampled trades. A pool opened for the first time takes about a minute.</p></div></section>`}
     <section class="summary" id="stats">
       ${stat("Price", sig(p.price), `${esc(p.quote.symbol)} per ${esc(p.base.symbol)}`, "accent")}
       ${stat("TVL", usd(p.tvlUsd), "CoinGecko reserve")}
@@ -102,7 +104,6 @@ export async function renderPool(address: string) {
       <div class="stat" id="vol-stat"><span class="eyebrow">Volatility</span><div class="value">…</div><div class="sub">annualised</div></div>
       <div class="stat" id="lvr-stat"><span class="eyebrow">Fees per $1 of arbitrage loss</span><div class="value">…</div><div class="sub">sampling liquidity…</div></div>
     </section>
-    ${closed ? "" : `<section class="panel" id="rating"><span class="eyebrow">Rating</span><h2>Is this pool worth an LP's capital?</h2><div id="rating-body"><p class="muted">Working out the rating from 90 days of candles and sampled trades. A pool opened for the first time takes about a minute.</p></div></section>`}
     <section class="grid">
       <article class="panel wide"><span class="eyebrow">Price and volume</span>
         <div class="panel-head"><h2>Hourly close, ${esc(p.quote.symbol)} per ${esc(p.base.symbol)}</h2><div class="segmented range" role="group" aria-label="Chart range" id="price-range">${[7, 30, 90].map((d) => `<button type="button" data-days="${d}" aria-pressed="${d === 30}">${d}d</button>`).join("")}</div></div>
@@ -175,6 +176,9 @@ export async function renderPool(address: string) {
     </section>`}
     <section class="panel"><details><summary>Last ${p.recent.tape.length} trades</summary><div class="table-wrap"><table><thead><tr><th>Time, UTC</th><th>Side</th><th class="num">Size</th><th class="num">Price</th><th>Signer</th></tr></thead><tbody>
       ${p.recent.tape.map((t) => `<tr><td>${new Date(t.t * 1000).toISOString().slice(11, 19)}</td><td class="${t.side > 0 ? "ok" : "bad"}">${t.side > 0 ? "Buy" : "Sell"}</td><td class="num">${usd(t.usd)}</td><td class="num">${sig(t.price, 6)}</td><td class="mono">${esc(t.from.slice(0, 4))}…${esc(t.from.slice(-4))}</td></tr>`).join("")}</tbody></table></div></details></section>`;
+
+  // In-page links cannot use #fragments: the hash holds the route.
+  app.querySelector(".jump")?.addEventListener("click", (e) => { const id = (e.target as HTMLElement).closest<HTMLElement>("[data-jump]")?.dataset.jump; if (id) document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); });
 
   // Same pair elsewhere and hedge venues: slower and optional, so they fill in on their own.
   api<Peers>(`/api/pool/${address}/peers`).then((d) => {

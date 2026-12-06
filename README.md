@@ -13,7 +13,12 @@ Built for the Superteam Earn track "Long Tail: Trading & Financial Markets with 
 
 ## What it does
 
-**Overview.** Every listed Solana pool holding at least $100K (about 680), read for an LP: fees paid to LPs in the last day, where
+**Front page.** One live example of the gap between fee APR and what LPs keep (the pool paying the
+most fees whose fees still fell short of its arbitrage loss), then a way in for each visitor: check
+my positions, find a pool for a token (best rated first), market today, or let the analyst plan a
+position from a preset goal.
+
+**Market today.** Every listed Solana pool holding at least $100K (about 680), read for an LP: fees paid to LPs in the last day, where
 they were paid, how much volume sits in venues that take no public liquidity, and four rankings
 (most fees to LPs, best paid for the risk, dollar pairs, tokenized stocks furthest from their
 reference). "Paid for the risk" is fees earned per $1 lost to arbitrage over 90 days, worked out
