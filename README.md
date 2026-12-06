@@ -25,12 +25,14 @@ and again each day; any other pool is rated when its page is opened, and the gra
 and one overall. Each grade is worth points (S 5 down to F 0) and the overall grade is read from
 their total: 17 of 20 is S, 14 A, 11 B, 8 C, 5 D. It is never more than two letters above the
 weakest grade: strengths make up for a soft spot, not for a serious one, because a strong yield
-does not pay back a price that leaves every range. Profitability: fees earned per $1 lost to arbitrage (pegged pairs: fee yield).
+does not pay back a price that leaves every range. Profitability: fees earned per $1 lost to arbitrage, or the 30-day fee yield when that grades
+lower (pegged pairs: fee yield).
 Income stability: how much of the volume came on the busiest tenth of days. Price risk: 90-day
 volatility (pegged pairs: the furthest the price sat from its norm for three hours). Flow quality:
 how much of the LP fee is left once each sampled trade is marked against the price five minutes
-later. A safety gate (token authorities, holders, TVL sanity, fee source, volume against the
-venue's own figure) caps the grade at F when it fails. Every scale is fixed and printed under the
+later. Checks (token authorities, holders, TVL sanity, fee source, volume against the
+venue's own figure, and whether the pool is idle: fees under 0.5% a year on its TVL) make the
+grade F when one fails. Every scale is fixed and printed under the
 grade with the figures behind it; pools with under 14 days of history are not rated.
 
 **Protocols.** Where LPs are paid, venue by venue, with Raydium and Meteora opening into their
@@ -257,11 +259,11 @@ the tests all load the same compiled module.
   pool trades too rarely to sample past liquidity, today's liquidity is held through the period and
   the page says so.
 - A rating is an opinion formed from the last 90 days, not advice or a forecast. Its cut-offs are
-  judgements, printed with every grade. Of the 613 listed pools rated on 2026-12-07, 9 were S overall,
-  25 A, 75 B, 148 C, 150 D and 197 F, after a quarter in which prices fell sharply. Most of the F
-  grades are idle pools in the long tail: they hold $100K or more and almost nobody trades in
-  them. Another 51 pools are not rated because their fee tier could not be read, and 86 are
-  graded on three dimensions because they had too few trades to mark. Markout uses sampled trades and one-minute candles, so it is an estimate.
+  judgements, printed with every grade. Grades are spread on purpose: of the 613 listed pools rated on 2026-12-06,
+  under 2% were S and about a third were F, after a quarter in which prices fell sharply. Most
+  of the F grades are idle pools in the long tail (123 of 197 traded under $10,000 a day).
+  Another 51 pools were not rated because their fee tier could not be read, and 86 were graded
+  on three dimensions because they had too few trades to mark. Markout uses sampled trades and one-minute candles, so it is an estimate.
 - The table of how venues pay LPs comes from their documentation as read in December 2026 and can
   go out of date; fee tier and LP share on a pool page are read from the pool's account instead.
   Opening costs are described, not charged, unless a figure is entered. DLMM's bin shapes (spot,

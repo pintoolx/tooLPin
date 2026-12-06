@@ -6,7 +6,7 @@ import { chainInfo } from "./chain.js";
 import { backtest, cleanVol, feesPerLoss, impliedLiquidity, robustVol, smoothed, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
 import { compoundsItself } from "./protocols.js";
 import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats } from "./types.js";
-import { busiestTenth, dailyVolume, grade, heldRange, markout, offPeg, overall, regrade, type Check, type Dimension } from "./rating.js";
+import { busiestTenth, dailyVolume, grade, heldRange, IDLE_YIELD, markout, offPeg, overall, profitMeasure, regrade, type Check, type Dimension } from "./rating.js";
 import { venueStats } from "./venue.js";
 
 const NET = "/onchain/networks/solana";
@@ -350,7 +350,12 @@ export async function risk(address: string, known?: Pool): Promise<PoolRisk> {
   const yields: [string, string][] = [["Fee yield on today's TVL, 7 days", y7 == null ? "n/a" : pc(y7, 1)], ["Fee yield on today's TVL, 30 days", y30 == null ? "n/a" : pc(y30, 1)]];
   const profit: Dimension = pegged
     ? { id: "profit", scale: "feeYield", value: y30, grade: y30 == null ? null : grade(y30, "feeYield"), facts: [yields[0], ["Why this measure", "The price barely moves, so loss to arbitrage is too small to measure. What is left to judge is the yield."]], ...(y30 == null ? { why: "TVL is not reliable enough to work out a yield." } : {}) }
-    : { id: "profit", scale: "feesPerLoss", value: ratio, grade: ratio == null ? null : grade(ratio, "feesPerLoss"), facts: [...yields, ["Pool liquidity used", samples >= 3 ? `${samples} trade-implied samples over ${days} days` : "today's liquidity, held throughout"]], ...(ratio == null ? { why } : {}) };
+    : (() => {
+      const m = profitMeasure(ratio, y30), used: [string, string] = ["Pool liquidity used", samples >= 3 ? `${samples} trade-implied samples over ${days} days` : "today's liquidity, held throughout"];
+      return { id: "profit" as const, ...m, grade: m.value == null ? null : grade(m.value, m.scale), ...(ratio == null ? { why } : {}), facts: m.scale === "feeYield"
+        ? [["Fees earned per $1 lost to arbitrage, 90 days", `$${ratio!.toFixed(2)}`], ["Why this measure", "The yield grades lower than the ratio, and the weaker of the two counts: a fine ratio on few fees does not pay for the capital."], yields[0], used] as [string, string][]
+        : [...yields, used] };
+    })();
 
   const daily = dailyVolume(hourly), burst = busiestTenth(daily), Ls = history.map((s) => s[1]);
   const income: Dimension = { id: "income", scale: "busiestTenth", value: burst, grade: burst == null ? null : grade(burst, "busiestTenth"), ...(burst == null ? { why: "Needs at least ten whole days of trading." } : {}), facts: burst == null ? [] : [
@@ -379,6 +384,7 @@ export async function risk(address: string, known?: Pool): Promise<PoolRisk> {
   ] : [] };
 
   const checks = gateChecks(p, (info.data ?? []).map(tokenHealth), venue, premium);
+  if (y30 != null && y30 < IDLE_YIELD) checks.push({ level: "fail", text: `Idle: fees over the last 30 days come to ${pc(y30, 2)} a year on today's TVL. Whatever else is true, the pool does not pay for the capital in it.` });
   const gate = checks.some((c) => c.level === "fail") ? "fail" : checks.some((c) => c.level === "caution") ? "caution" : "pass";
   const dims = [profit, income, price, flowDim];
   return { feesPerLoss: ratio, days, samples, ...(why ? { why } : {}), rating: { ...overall(dims, gate, days), days, gate, checks, dims } };
@@ -405,9 +411,11 @@ export async function modelInputs(address: string, days: number, hourly = false)
 // Ratings are kept beside the cache, so a restart shows the last ones while the next run works through the list.
 // ponytail: one JSON file; a table in a database once the history of a rating is wanted, or a second instance runs.
 const RATINGS = new URL("ratings.json", DIR);
-type Kept = PoolRisk & { at: number };
+/** Raised when the way a rating is worked out changes, so kept ratings from before are worked out again. */
+const RULES = 2;
+type Kept = PoolRisk & { at: number; rules?: number };
 const riskDone = new Map<string, Kept>(await readFile(RATINGS, "utf8")
-  .then((text) => (JSON.parse(text) as [string, Kept][]).map(([k, r]): [string, Kept] => [k, r.rating ? { ...r, rating: regrade(r.rating) } : { ...r, at: 0 }])).catch(() => []));
+  .then((text) => (JSON.parse(text) as [string, Kept][]).map(([k, r]): [string, Kept] => [k, r.rating ? { ...r, rating: regrade(r.rating), at: r.rules === RULES ? r.at : 0 } : { ...r, at: 0 }])).catch(() => []));
 /** A table needs the grades, not the reasoning behind them: that is loaded with the pool page. */
 const brief = (r: PoolRisk): PoolRisk => (r.rating ? { ...r, rating: { ...r.rating, checks: [], dims: r.rating.dims.map((x) => ({ ...x, facts: [] })) } } : r);
 /** The ratings already worked out for these pools, for a table. */
@@ -415,7 +423,7 @@ const known = (pools: { address: string }[]): Record<string, PoolRisk> => Object
 let riskRun: Promise<void> | null = null, saving: Promise<void> = Promise.resolve();
 const queue = new Map<string, Pool>(), busy = new Set<string>();
 const keep = (address: string, r: PoolRisk, at = Date.now()) => {
-  riskDone.set(address, { ...r, at });
+  riskDone.set(address, { ...r, at, rules: RULES });
   return (saving = saving.then(() => writeFile(RATINGS, JSON.stringify([...riskDone]))).catch(() => {}));
 };
 /**

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Candle } from "../lib/engine.js";
-import { busiestTenth, grade, heldRange, markout, offPeg, overall, regrade, type Dimension } from "../lib/rating.js";
+import { busiestTenth, grade, heldRange, markout, offPeg, overall, profitMeasure, regrade, type Dimension } from "../lib/rating.js";
 
 const hourly = (closes: number[], volume = 1000): Candle[] => closes.map((c, i) => [i * 3600, c, c, c, c, volume, 1]);
 const near = (a: number, b: number, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not within ${tol} of ${b}`);
@@ -48,6 +48,13 @@ test("markout: liquidity gains when the price comes back after a trade and loses
   near(markout([sell], () => 100)!.rate, 1 / 100); // bought at 99, worth 100 later
   assert.ok(markout([buy], () => 104)!.rate < 0);  // sold at 101, worth 104 later
   assert.equal(markout([buy], () => null), null);
+});
+
+test("profitability: the weaker of the ratio and the yield", () => {
+  assert.deepEqual(profitMeasure(3, 0.01), { scale: "feeYield", value: 0.01 }); // S on the ratio, C on a 1% yield
+  assert.deepEqual(profitMeasure(0.7, 0.5), { scale: "feesPerLoss", value: 0.7 });
+  assert.deepEqual(profitMeasure(1.3, 0.2), { scale: "feesPerLoss", value: 1.3 }); // both S: the ratio stays
+  assert.deepEqual(profitMeasure(null, 0.2), { scale: "feesPerLoss", value: null });
 });
 
 test("overall: average of the grades' points, at most two letters above the weakest; F when the gate fails; none under 14 days", () => {

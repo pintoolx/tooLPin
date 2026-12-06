@@ -125,6 +125,18 @@ export function markout(trades: MarkedTrade[], later: (t: number) => number | nu
   return n ? { rate: sum / usd, trades: n, usd } : null;
 }
 
+/**
+ * Profitability of a pair whose price moves is read off the weaker of two measures: fees per $1 lost to
+ * arbitrage, and the 30-day fee yield. A fine ratio on almost no fees does not pay for the capital.
+ */
+export function profitMeasure(ratio: number | null, yield30: number | null): { scale: "feesPerLoss" | "feeYield"; value: number | null } {
+  if (ratio == null) return { scale: "feesPerLoss", value: null };
+  const weaker = yield30 != null && points(grade(yield30, "feeYield")) < points(grade(ratio, "feesPerLoss"));
+  return weaker ? { scale: "feeYield", value: yield30 } : { scale: "feesPerLoss", value: ratio };
+}
+/** Below this 30-day fee yield a pool is idle: it fails the checks and is F whatever its other grades. */
+export const IDLE_YIELD = 0.005;
+
 /** Reads the grades again from the stored figures, so a rating worked out before a scale changed follows the scale. */
 export function regrade(r: Rating): Rating {
   const dims = r.dims.map((d) => (d.grade && d.value != null ? { ...d, grade: grade(d.value, d.scale) } : d));
@@ -146,5 +158,5 @@ export function overall(dims: Dimension[], gate: Rating["gate"], days: number): 
   const worst = graded.reduce((a, b) => (points(b.grade!) < points(a.grade!) ? b : a));
   const average = graded.reduce((t, d) => t + points(d.grade!), 0) / graded.length, read = OVERALL_CUTS.findIndex((c) => average >= c);
   const lifted = GRADES[Math.max(read < 0 ? 5 : read, GRADES.indexOf(worst.grade!) - 2)];
-  return { overall: gate === "fail" ? "F" : lifted, weakest: gate === "fail" ? null : worst.id, provisional: days < 30, ...(gate === "fail" ? { why: "Capped at F: the pool fails a safety check." } : {}) };
+  return { overall: gate === "fail" ? "F" : lifted, weakest: gate === "fail" ? null : worst.id, provisional: days < 30, ...(gate === "fail" ? { why: "F: the pool fails one of the checks." } : {}) };
 }
