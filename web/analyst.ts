@@ -5,8 +5,8 @@ import { $, api, app, esc, message } from "./util.js";
 
 // A run outlives a visit to a pool page: its events are kept here and replayed when the visitor comes back.
 const run = { events: [] as AgentEvent[], busy: false, error: "", stop: null as AbortController | null };
-const goal = { deposit: "10000", days: "30", assets: "major", appetite: "medium", note: "" };
-const TOOL: Record<string, string> = { list_pools: "Screen", pool_facts: "Facts", backtest: "Backtest", suggest_strategies: "Strategy scan", forecast: "Forecast", same_pair_elsewhere: "Other venues" };
+const goal = { deposit: "10000", days: "30", assets: "major", appetite: "medium", note: "", wallet: "" };
+const TOOL: Record<string, string> = { list_pools: "Screen", pool_facts: "Facts", backtest: "Backtest", suggest_strategies: "Strategy scan", forecast: "Forecast", same_pair_elsewhere: "Other venues", wallet_positions: "Wallet" };
 
 const opt = (list: [string, string][], cur: string) => list.map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`).join("");
 const mounted = () => !!document.getElementById("an-trace");
@@ -95,6 +95,7 @@ export async function renderAnalyst() {
           <label class="field wide"><span class="eyebrow">Assets you would hold</span><select name="assets">${opt([["major", "SOL, BTC, ETH and dollar tokens"], ["dollar", "Dollar tokens only"], ["stock", "Tokenized stocks and RWA"], ["any", "Anything listed"]], goal.assets)}</select></label>
           <label class="field wide"><span class="eyebrow">Risk appetite</span><select name="appetite">${opt([["low", "Low: stay in range, small drawdowns"], ["medium", "Medium: balance yield and risk"], ["high", "High: accept swings and active management"]], goal.appetite)}</select></label>
           <label class="field note"><span class="eyebrow">Anything else, optional</span><input name="note" type="text" maxlength="300" value="${esc(goal.note)}" placeholder="e.g. I can only check the position once a week"></label>
+          <label class="field note"><span class="eyebrow">A wallet whose LP positions to weigh, optional</span><input name="wallet" type="text" value="${esc(goal.wallet)}" placeholder="Solana wallet address" autocomplete="off" spellcheck="false" pattern="[1-9A-HJ-NP-Za-km-z]{32,44}"></label>
         </fieldset>
       </form>
       <div class="actions"><button class="primary" id="an-run" type="button">Run the analyst</button><button class="secondary" id="an-stop" type="button" hidden>Stop</button></div>

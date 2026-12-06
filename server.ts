@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { analyse, enabled, type AgentEvent, type Goal } from "./lib/agent.js";
 import { HttpError } from "./lib/cg.js";
 import * as data from "./lib/data.js";
+import { prepareMove } from "./lib/move.js";
 
 // This file runs from dist/. Static assets come from web/, compiled browser modules from dist/web/.
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -21,8 +22,14 @@ async function api(path: string, q: Record<string, string>) {
   if (path === "/api/stocks") return data.stocks();
   if (path === "/api/status") return { ...(await data.status()), analyst: enabled() };
   if (path === "/api/protocols") return data.venueVolumes();
-  const w = path.match(/^\/api\/wallet\/([^/]+)$/);
-  if (w) { if (!data.isAddress(w[1])) throw new HttpError(400, "Not a Solana address."); return data.wallet(w[1]); }
+  const w = path.match(/^\/api\/wallet\/([^/]+)(\/move)?$/);
+  if (w) {
+    if (!data.isAddress(w[1])) throw new HttpError(400, "Not a Solana address.");
+    if (!w[2]) return data.wallet(w[1]);
+    // The move is prepared and simulated here; only the wallet's owner can sign it, in their own wallet.
+    if (!data.isAddress(q.position)) throw new HttpError(400, "Name the position to move.");
+    return prepareMove(w[1], q.position, q.width ? Number(q.width) : undefined);
+  }
   const m = path.match(/^\/api\/pool\/([^/]+)(?:\/(candles|liquidity|peers|risk|compare))?$/);
   if (!m) throw new HttpError(404, "Unknown API route.");
   if (!data.isAddress(m[1])) throw new HttpError(400, "Not a Solana address.");
@@ -56,8 +63,9 @@ function goalFrom(q: Record<string, string>): Goal {
   if (days !== 7 && days !== 30 && days !== 90) throw new HttpError(400, "Horizon must be 7, 30 or 90 days.");
   if (assets !== "any" && assets !== "major" && assets !== "dollar" && assets !== "stock") throw new HttpError(400, "Unknown asset choice.");
   if (appetite !== "low" && appetite !== "medium" && appetite !== "high") throw new HttpError(400, "Unknown risk appetite.");
+  if (q.wallet && !data.isAddress(q.wallet)) throw new HttpError(400, "The wallet is not a Solana address.");
   // The note is free text from the visitor: plain characters only, capped in length.
-  return { depositUsd, days, assets, appetite, note: (q.note ?? "").replace(/[^\p{L}\p{N} .,;:!?'()%$/+-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 300) };
+  return { depositUsd, days, assets, appetite, wallet: q.wallet || null, note: (q.note ?? "").replace(/[^\p{L}\p{N} .,;:!?'()%$/+-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 300) };
 }
 
 /** Streams one analyst run as lines of JSON, one event per line. */

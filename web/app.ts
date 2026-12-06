@@ -45,7 +45,7 @@ async function renderPools() {
     <section class="page-head">
       <span class="eyebrow">All pools</span>
       <h1>Every Solana pool, <span>seen as an LP position.</span></h1>
-      <p>Screen pools across every Solana DEX CoinGecko tracks, then open one for its data, a range backtest and a forecast. Information only: nothing here trades.</p>
+      <p>Screen pools across every Solana DEX CoinGecko tracks, then open one for its data, a range backtest and a forecast. tooLPin holds no funds: the one transaction it prepares, a move of your own Orca position, is signed in your wallet.</p>
     </section>
     <section class="panel">
       <div class="panel-head"><h2>Pools</h2><span class="muted">Market data by CoinGecko, refreshed every minute</span></div>

@@ -11,6 +11,7 @@ const CHECKS: [check: string, result: string][] = [
   ["Modelled LP fees against Meteora's reported LP fees, DAMM v2", "Within 2% on 3 pools"],
   ["Wallet LP-token positions against the same share of CoinGecko's TVL", "PumpSwap within 0.01%, Raydium CPMM within 0.4%"],
   ["Pool price decoded on chain against CoinGecko's, wallet positions on five venues", "Within 0.3% on every one (Raydium CLMM, Byreal, Meteora DAMM v2, PumpSwap, Raydium CPMM)"],
+  ["Move transaction for an Orca position, simulated on mainnet on 2026-12-07", "28 of 28 prepared for 4 real SOL/USDC positions worth $244 to $67,752, at their own width and at ±0.5% to ±30%: 1,026 to 1,139 of 1,232 bytes, swap cost 0.007% to 0.073% of the position, 0.2% to 0.6% left loose in the wallet"],
 ];
 
 const TERMS: [term: string, meaning: string][] = [
@@ -50,6 +51,7 @@ export function renderMethod() {
         <li>Meteora DLMM is modelled as a uniform range; curve and bid-ask shapes are not.</li>
         <li>Removing bad prints also removes a real spike that returns within three candles on ordinary volume. Dollar values use CoinGecko's dollar price for each candle, which wobbles by a few tenths of a percent on quiet pools: a drawdown near 1% on a dollar pair is inside that noise.</li>
         <li>Wallet positions held in an Orca position bundle are not read yet. Unclaimed fees are not counted in a position's value.</li>
+        <li>A move is prepared for Orca positions only and is signed by the owner in their own wallet; tooLPin holds no keys and automates nothing. What the page shows is the cluster's simulation at that moment: the price moves before the transaction lands, which leaves more or less loose in the wallet, and past 0.3% the transaction fails whole. No move has been signed and sent by us.</li>
         <li>CoinGecko's pool history on Solana starts on 2026-04-30 for the largest pools; those pools are flagged.</li>
       </ul>
     </section>`;

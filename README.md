@@ -51,8 +51,19 @@ gets: whether it is in range, its share of the liquidity at the price and the fe
 a day at today's volume, the expected loss to arbitrage a day at the pool's 30-day volatility
 (loss-versus-rebalancing), the chance the price is inside the range in 7 days, the pool's rating,
 and the best-rated listed pool for the same pair when it is rated higher. One click backtests the
-position's own range over the last 30 days. Connecting only reads the address: no signature, no
-transaction, and nothing about the wallet is stored on the server.
+position's own range over the last 30 days. Connecting only reads the address, and nothing about
+the wallet is stored on the server.
+
+**Moving a position.** For an Orca Whirlpool position the page says what a rule that re-centres
+when the price leaves the range would do now, links to that rule's 30-day backtest on the pool, and
+can prepare the move: one transaction that takes the liquidity out, swaps in the same pool to the
+mix the new range holds, and puts it back around the price. The server builds it, has the cluster
+simulate it, and shows what the simulation did before anything is signed: the new range, the swap,
+what ends up in the position, what is left loose in the wallet, and the cost. A move whose
+simulation fails, or loses more than 1.5% to the swap, is not handed out. The owner signs it in
+their own wallet. tooLPin holds no keys and no funds, has no program of its own on chain, and
+nothing rebalances by itself. The analyst can be given a wallet too, and then starts from the
+positions it holds.
 
 **Protocols.** Where LPs are paid, venue by venue, with Raydium and Meteora opening into their
 products: pools, TVL, volume, LP fees, the cut of the fee LPs keep as read on chain, fee yield,
@@ -196,6 +207,17 @@ cannot say:
   and valued against the pool's LP supply. Layouts were taken from each program's source and checked
   on live accounts: LP-token positions came within 0.5% of the same share of CoinGecko's TVL, and
   every decoded pool price within 0.3% of CoinGecko's.
+- **Moving an Orca position.** `lib/move.ts` encodes four Whirlpool instructions from the
+  program's source (orca-so/whirlpools at cc683ec): `decrease_liquidity_v2`, `swap_v2`,
+  `reposition_liquidity_v2` and `increase_liquidity_by_token_amounts_v2`, in one legacy transaction
+  whose only signer is the owner. Each step carries its own floor, 0.3% from the prepared figures:
+  the least the old range must pay, the least the swap must return, and price bounds on the
+  deposit. A price that runs further fails the whole transaction and changes nothing.
+  `simulateTransaction` runs it against the live accounts and returns the pool, the position and
+  the wallet's token accounts as they would be afterwards; the figures on the page are read from
+  those. Each attempt plans on a read of the pool taken just before its simulation, and when more
+  than 0.6% would be left loose the move is planned again, twice at most, on the depth the
+  simulated swap met.
 - **Validation.** `scripts/validate.ts` reads each pool's fee-growth counter twice and compares the
   true LP fee income in between with what the model predicts from CoinGecko trades.
 
@@ -211,6 +233,7 @@ Checks run on 2026-12-05, all reproducible:
 | CoinGecko 24h volume against the venue's API | Orca within 0.5% (3 pools), Meteora within 1.5% (9 pools). Raydium's API reports 17% to 48% less than CoinGecko (4 pools); the fee-growth check shows the chain agrees with CoinGecko |
 | Decoded fee tier against the venue's API | Equal on Orca (3 pools), Raydium (4 pools), Meteora DLMM (3 pools) and Meteora DAMM v2 (5 pools without a fee schedule) |
 | Modelled LP fees against Meteora's reported LP fees, DAMM v2 | Within 2% on 3 pools |
+| Move transaction for an Orca position, simulated on mainnet on 2026-12-07 | 28 of 28 prepared for 4 real SOL/USDC positions worth $244 to $67,752 (one in range, one above the price, two below) at their own width and at ±0.5% to ±30%: 1,026 to 1,139 of the 1,232 bytes a transaction may be, swap cost 0.007% to 0.073% of the position, 0.2% to 0.6% of the value left loose in the wallet |
 
 One row of that table is a pass for the whole chain of inputs at once: the fee-growth counter is
 the venue's own record of fees per unit of liquidity, so matching it means the volume, the fee
@@ -282,6 +305,15 @@ the tests all load the same compiled module.
 
 ## Limits
 
+- Moves are prepared for Orca Whirlpool positions only, swap in the position's own pool, and need
+  a range whose tick arrays already exist. The price moves between preparing and landing: inside
+  0.3% the move lands with a little left loose in the wallet (0.2% to 0.6% of the value in
+  simulation, more the narrower the range and the longer the wait), past it the transaction
+  fails. We hold no position to move, so no move has been signed and sent by us: the transactions
+  were checked by simulation on mainnet, and the signing step with a stand-in wallet that records
+  the bytes it is handed.
+- Nothing is automated. Moving positions unattended needs custody or a delegated key held to
+  limits by a program, the route Arcadia takes on EVM. That is not built.
 - The entry swap is not charged. Rebalancing happens at candle closes, so a 5-minute candle is the
   finest reaction time, and the forecast is for a passive position only.
 - Suggested strategies come from 70 fixed setups over one period of one pool. The unseen third is a
@@ -335,6 +367,7 @@ lib/protocols.ts    How each venue pays its LPs, from the protocols' documentati
 lib/cg.ts           CoinGecko client: disk cache, request de-duplication, backoff
 lib/chain.ts        Solana pool account decoders, the program registry and program addresses
 lib/wallet.ts       A wallet's LP positions, read from position accounts and LP tokens
+lib/move.ts         Builds and simulates the transaction that moves an Orca position; signs nothing
 lib/venue.ts        Venue APIs, used only to cross-check
 lib/data.ts         What the UI asks for, assembled from the three above
 lib/engine.ts       LP maths: positions, backtest, forecast, implied liquidity

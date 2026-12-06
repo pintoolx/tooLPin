@@ -81,6 +81,24 @@ export interface WalletPosition {
   /** The best-rated listed pool for the same two tokens, when it is rated above this one. */
   better: { address: string; name: string; venue: string; grade: string } | null;
 }
+/** A prepared move of an Orca position to a new range, with what the cluster's simulation of it did. Token A and B are the pool's mint order. */
+export interface Move {
+  position: string; pool: string; mintA: string; mintB: string; decimalsA: number; decimalsB: number;
+  /** Unsigned, base64. It names a recent blockhash, so it is good for about a minute. */
+  transaction: string;
+  /** Prices are token B per token A, in whole tokens. */
+  price: number; from: [lower: number, upper: number]; to: [lower: number, upper: number];
+  /** Whole tokens: what the position held, what was swapped, what it holds after, and what was left loose in the wallet. */
+  before: [a: number, b: number];
+  swap: { sell: "A" | "B"; amount: number; receive: number } | null;
+  after: [a: number, b: number];
+  loose: [a: number, b: number];
+  /** Value lost to the swap's fee and price impact, as a fraction of the position, at the price before the move. */
+  cost: number;
+  /** Rent for token accounts the transaction opens and leaves open for the wallet. Closing one returns it. */
+  rentLamports: number;
+  slip: number;
+}
 /** Grades on an earlier day, from the daily snapshot. */
 export interface Before { day: string; grades: Record<string, string | null> }
 export interface WalletView { owner: string; positions: WalletPosition[]; /** Positions found but not shown, and why. */ skipped: string[] }

@@ -503,3 +503,7 @@ h3.pair { margin: 24px 0 0; font-size: 16px; }
 @media (max-width: 600px) { .terms { grid-template-columns: minmax(0, 1fr); gap: 2px; } .terms dd { margin-bottom: 10px; } }
 .wrap td, .wrap th { white-space: normal; vertical-align: top; }
 .wrap td:first-child { width: 45%; }
+.move { display: grid; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 2px solid var(--line); }
+.move p { margin: 0; line-height: 1.6; }
+.move .filters { align-items: flex-end; }
+.move-out { display: grid; gap: 10px; }

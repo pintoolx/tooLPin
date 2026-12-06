@@ -41,7 +41,7 @@ export async function renderHome() {
     <section class="page-head">
       <span class="eyebrow">Market today</span>
       <h1>Solana liquidity today, <span>from the LP's side.</span></h1>
-      <p>Where fees are being paid, which pools stand out, and what to check before providing liquidity. Open any pool for its data, a strategy backtest and a forecast. Information only: nothing here trades.</p>
+      <p>Where fees are being paid, which pools stand out, and what to check before providing liquidity. Open any pool for its data, a strategy backtest and a forecast. tooLPin holds no funds: the one transaction it prepares, a move of your own Orca position, is signed in your wallet.</p>
     </section>
     <section class="summary" id="home-stats"></section>
     <p class="muted" id="home-status" role="status">Loading pools…</p>

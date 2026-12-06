@@ -15,14 +15,14 @@ export async function renderStart() {
     <section class="page-head">
       <span class="eyebrow">tooLPin</span>
       <h1>Fee APR is not what LPs keep. <span>tooLPin shows what is left.</span></h1>
-      <p>A pool's fee APR counts what liquidity providers are paid. It leaves out what they lose when the price moves and arbitrageurs trade against the pool at the old price. tooLPin measures both for every listed Solana pool, grades each pool S to F, and checks your own positions. Information only: nothing here trades. <a href="#/method">How the numbers are checked</a>.</p>
+      <p>A pool's fee APR counts what liquidity providers are paid. It leaves out what they lose when the price moves and arbitrageurs trade against the pool at the old price. tooLPin measures both for every listed Solana pool, grades each pool S to F, and checks your own positions. It holds no funds: the one transaction it prepares, a move of your own Orca position, is signed in your wallet. <a href="#/method">How the numbers are checked</a>.</p>
     </section>
     <section class="panel example" id="start-example"><span class="eyebrow">A live example</span><p class="muted">Loading today's pools…</p></section>
     <section class="paths">
       <article class="panel path">
         <span class="eyebrow">I already provide liquidity</span>
         <h2>Check my positions</h2>
-        <p class="muted">Each position in your wallet on Orca, Raydium and Meteora: in range or not, what it earns a day, what arbitrage takes, and whether a better pool exists.</p>
+        <p class="muted">Each position in your wallet on Orca, Raydium and Meteora: in range or not, what it earns a day, what arbitrage takes, and whether a better pool exists. An Orca position can be moved back around the price from there.</p>
         <div class="actions"><a class="primary" href="#/wallet">Connect a wallet</a></div>
       </article>
       <article class="panel path">
