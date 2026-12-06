@@ -15,9 +15,10 @@ Built for the Superteam Earn track "Long Tail: Trading & Financial Markets with 
 
 **Overview.** The 100 busiest listed pools, read for an LP: fees paid to LPs in the last day, where
 they were paid, how much volume sits in venues that take no public liquidity, and four rankings
-(most fees to LPs, highest fee yield, dollar pairs, tokenized stocks furthest from their
-reference). The table sorts on any column, switches between 1h, 6h and 24h windows, filters by
-category, and keeps a watchlist in the browser.
+(most fees to LPs, best paid for the risk, dollar pairs, tokenized stocks furthest from their
+reference). "Paid for the risk" is fees earned per $1 lost to arbitrage over 90 days, worked out
+for every pool on the page by a background run. The table sorts on any column, switches between
+1h, 6h and 24h windows, filters by category, and keeps a watchlist in the browser.
 
 **Pool screener.** Pools across all Solana DEXes, filtered by venue, TVL and volume, or searched by
 token, pair or address. Each row shows what CoinGecko does not carry: the LP model of the pool
@@ -40,10 +41,20 @@ range (at once or after a wait) or on a schedule, choose the asset split after e
 keep the tokens and swap nothing, and reinvest fees or hold them aside. Swap cost, price impact
 and network cost are charged. "Suggest strategies" tries 70 setups, ranks them on the first two
 thirds of the period, and shows what each then did on the last third, which the ranking never saw.
+The range can also be set on the chart: drag either bound and the backtest reruns.
 
 **Forecast.** 500 simulated paths built from the pool's own last 90 days: probability of staying in
 range, when the range is likely to be left, the spread of outcomes against holding, and the fee
 APR needed to break even against arbitrage losses.
+
+**Analyst (optional).** State a goal (deposit, horizon, assets, risk appetite) and an AI analyst
+plans its own way through the tools above: it screens pools, reads their facts, backtests ranges
+and strategies, checks whether a result survives days it was not picked on, and runs forecasts.
+Each step shows as it happens. The brief it hands in cites the results it rests on, and every
+figure on the page is printed from those results by tooLPin's code: the model writes the reasoning
+and chooses what to run, never a number. Wording that carries a number no cited result contains is
+removed before display. Each result links to the pool page with the same settings. It needs an
+Anthropic API key; without one the rest of the app works unchanged.
 
 **Tokenized stocks.** Stocks, ETFs and commodities with LP-able Solana pools, each priced against a
 perpetual's index: premium per pool, hedge funding, and how the pool behaves while the stock market
@@ -56,18 +67,22 @@ is shut (volume and volatility by session, and the size of weekend gaps).
 
 ## Setup
 
-Requires Node.js 22 or later. The code is TypeScript; the only packages are the compiler and
-Node's type definitions, and nothing is bundled or shipped to the browser beyond the compiled modules.
+Requires Node.js 22 or later. The code is TypeScript. The one runtime package is Anthropic's SDK,
+used only by the optional Analyst page; nothing is bundled or shipped to the browser beyond the
+compiled modules.
 
 ```sh
-npm install               # TypeScript compiler and Node types, nothing else
-cp .env.example .env      # then put your CoinGecko Pro API key in .env
+npm install               # TypeScript compiler, Node types and the Anthropic SDK
+cp .env.example .env      # then put your CoinGecko Pro API key in .env (ANTHROPIC_API_KEY is optional)
 npm start                 # compiles to dist/, then serves http://localhost:8787
 npm test                  # unit tests for the LP maths
 npm run validate          # checks the fee model against the chain, takes about 8 minutes
 ```
 
-The key stays on the server. The browser only ever talks to this server's `/api/*` routes.
+Keys stay on the server. The browser only ever talks to this server's `/api/*` routes.
+The first visit to the overview starts the background run behind "paid for the risk": about 100
+pages per pool the first time (some 8,500 calls in all, paced at roughly 400 a minute), then a
+few calls per pool on later runs because past windows are cached.
 Responses are cached on disk in `cache/`; closed candle and trade windows are cached for good, so a
 second backtest of the same pool costs no API calls.
 
@@ -180,6 +195,13 @@ the tests all load the same compiled module.
 - Past liquidity is inferred from trades at up to 30 sampled days and smoothed. Single samples are
   noisy, which is why every backtest prints the result at half and at double the liquidity.
 - PumpSwap's fee is assumed (0.25%, 0.20% to LPs) and marked with an asterisk.
+- Fees per $1 lost is not reported for pegged pairs (two dollar tokens, a staked token against its
+  base): their price barely moves, and what candles show there is the bounce between ticks. Where a
+  pool trades too rarely to sample past liquidity, today's liquidity is held through the period and
+  the page says so.
+- The analyst is a language model choosing which of this site's tools to run. Its figures are the
+  tools' own; its reasoning is an opinion from past data and can be wrong. Runs are limited per
+  hour, and reopening a result on the pool page can differ slightly as new candles arrive.
 - CoinGecko's pool history on Solana starts on 2026-04-30 for the largest pools; affected pools are flagged.
 - A stock's reference price is a perpetual's index, not the exchange close. Sessions ignore market holidays.
 - A forecast assumes the next days resemble the last 90 in volatility and volume. It is not a prediction of price.
@@ -196,6 +218,7 @@ code from that project's data pipeline or backtester is used here. Charts are dr
 
 ```
 server.ts           HTTP server: static UI and the JSON API. The CoinGecko key stays here.
+lib/agent.ts        The analyst: tool definitions, the model loop, the check on its wording
 lib/cg.ts           CoinGecko client: disk cache, request de-duplication, backoff
 lib/chain.ts        Solana pool account decoders and the program registry
 lib/venue.ts        Venue APIs, used only to cross-check

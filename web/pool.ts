@@ -1,6 +1,6 @@
 // Pool page: data, flow and liquidity, token health, stock sessions, backtest and forecast.
-import { backtest, forecast, poolLAt, realizedVol, scan, type Bands, type Candle, type Strategy } from "../lib/engine.js";
-import type { CandlesResponse, LiquidityHistory, Peers, PoolDetail, StockAsset, TokenHealth } from "../lib/types.js";
+import { backtest, candidates, forecast, realizedVol, scan, smoothed, type Bands, type Candle, type Strategy } from "../lib/engine.js";
+import type { CandlesResponse, LiquidityHistory, Peers, PoolDetail, PoolRisk, StockAsset, TokenHealth } from "../lib/types.js";
 import { $, api, app, esc, feeCell, flags, message, MODEL, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
 
 // Chart.js is vendored and loaded by a script tag, so it has no types here.
@@ -10,16 +10,18 @@ type Point = { x: number; y: number };
 const INK = "#0e0f28", ACCENT = "#2050f2", PINK = "#f22085", LINE = "rgb(171 184 206 / 0.5)", MUTED = "#4c5870";
 let charts: any[] = [];
 
-function draw(id: string, type: string, datasets: object[], { y1 = false, yFmt, span }: { y1?: boolean; yFmt: (v: number) => string; span: number }) {
+function draw(id: string, type: string, datasets: object[], { y1 = false, yFmt, span, grace = 0 }: { y1?: boolean; yFmt: (v: number) => string; span: number; grace?: number | string }) {
   const el = document.getElementById(id);
   if (!el) return;
+  const old = Chart.getChart(el);
+  if (old) { charts.splice(charts.indexOf(old), 1); old.destroy(); }
   Chart.defaults.font.family = '"Space Grotesk", Inter, system-ui, sans-serif';
   Chart.defaults.color = MUTED;
   const short = span < 3 * 86400;
   const tick = (v: number) => new Date(v * 1000).toLocaleString("en-US", short ? { month: "short", day: "numeric", hour: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
   const scales: Record<string, object> = {
     x: { type: "linear", grid: { color: LINE }, ticks: { maxTicksLimit: 8, callback: tick } },
-    y: { grid: { color: LINE }, ticks: { callback: yFmt } },
+    y: { grid: { color: LINE }, grace, ticks: { callback: yFmt } },
   };
   if (y1) scales.y1 = { position: "right", grid: { display: false }, ticks: { callback: (v: number) => usd(v) }, beginAtZero: true };
   charts.push(new Chart(el, {
@@ -34,7 +36,6 @@ function draw(id: string, type: string, datasets: object[], { y1 = false, yFmt, 
 const thin = <T>(rows: T[], max = 500): T[] => { const k = Math.ceil(rows.length / max); return k <= 1 ? rows : rows.filter((_, i) => i % k === 0 || i === rows.length - 1); };
 const line = (label: string, data: Point[], color: string, extra: object = {}) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: 2, ...extra });
 const stat = (label: string, value: string, sub = "", cls = "") => `<div class="stat ${cls}"><span class="eyebrow">${label}</span><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
-const median = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
 /** USD needed to move the price 1% against constant liquidity L: a readable unit for liquidity. */
 const moveCost = (L: number, p: { price: number; quoteUsd: number }) => L * Math.sqrt(p.price) * (Math.sqrt(1.01) - 1) * p.quoteUsd;
 /** Fills a stat tile; does nothing once the user has left the page. */
@@ -57,7 +58,7 @@ export async function renderPool(address: string) {
   let p: PoolDetail;
   try { p = await api<PoolDetail>(`/api/pool/${address}`); }
   catch (e) { app.innerHTML = `<p><a href="#/">Back to the overview</a></p><div class="notice">Could not load this pool: ${esc(message(e))}</div>`; return; }
-  if (location.hash !== `#/pool/${address}`) return;
+  if (!location.hash.startsWith(`#/pool/${address}`)) return;
   const c = p.chain, closed = c.kind === "closed", full = c.kind === "full" || c.kind === "unknown";
   const liq = p.liquidity;
   const sources = ([
@@ -68,16 +69,10 @@ export async function renderPool(address: string) {
   ] as [id: string, label: string, L: number | null | undefined][]).filter((s): s is [string, string, number] => ok(s[2]) && s[2] > 0);
   const nowL = sources[0]?.[2] ?? null;
   // Fee calibration: where the venue's own figures show the plain model is off, start from the venue's ratio.
-  const v = p.venue, lpTake = ok(c.feeRate) ? c.feeRate * (c.lpShare ?? 1) : null;
+  const v = p.venue;
   const volRatio = v && v.volume24h > 0 && p.volumeUsd.h24 > 0 ? p.volumeUsd.h24 / v.volume24h : null;
   const feeRatio = v && v.lpFees24h > 0 && ok(v.modelLpFees24h) && v.modelLpFees24h > 0 ? v.modelLpFees24h / v.lpFees24h : null;
-  let feeK = 1, feeKWhy = "";
-  if (c.kind === "dlmm" && v && ok(v.lifetimeLpTake) && v.lifetimeLpTake > 0 && ok(lpTake) && lpTake > 0) {
-    feeK = v.lifetimeLpTake / lpTake;
-    feeKWhy = `Meteora reports that LPs in this pool have earned ${(v.lifetimeLpTake * 100).toFixed(4)}% of volume over its life, against a base fee of ${(lpTake * 100).toFixed(4)}%: the variable fee makes up the difference.`;
-  }
-  if (!(feeK > 0.2 && feeK < 5)) { feeK = 1; feeKWhy = ""; }
-  feeK = +feeK.toFixed(3);
+  const { k: feeK, why: feeKWhy } = p.feeModel;
   const flowRow = (k: string, label: string) => { const f = p.flow?.[k]; return f ? `<tr><td>${label}</td><td class="num">${usd(f.buy)}</td><td class="num">${usd(f.sell)}</td><td class="num ${tone(f.buy - f.sell)}">${usd(f.buy - f.sell)}</td></tr>` : ""; };
   const comp = p.composition, baseShare = comp && comp.baseUsd + comp.quoteUsd > 0 ? comp.baseUsd / (comp.baseUsd + comp.quoteUsd) : null;
   const health = (t: TokenHealth) => `<article class="panel"><span class="eyebrow">Token</span><h2>${esc(t.symbol)}</h2><p class="muted">${esc(t.name)}${t.coinId ? " · listed on CoinGecko" : " · not listed on CoinGecko"}</p>
@@ -161,7 +156,7 @@ export async function renderPool(address: string) {
       <div class="actions"><button class="primary" id="bt-run" type="button">Run backtest</button><button class="secondary" id="bt-suggest" type="button">Suggest strategies</button></div>
       <p class="muted" id="bt-status" role="status"></p>
       <section class="summary" id="bt-stats"></section>
-      <div class="grid" id="bt-charts" hidden><div><p class="eyebrow">Position value, USD</p><div class="chart"><canvas id="bt-value"></canvas></div></div><div><p class="eyebrow">Price and range</p><div class="chart"><canvas id="bt-price"></canvas></div></div></div>
+      <div class="grid" id="bt-charts"><div><p class="eyebrow">Price and range</p><div class="chart"><canvas id="bt-price"></canvas></div><p class="muted" id="bt-drag" aria-live="off"></p></div><div id="bt-value-wrap" hidden><p class="eyebrow">Position value, USD</p><div class="chart"><canvas id="bt-value"></canvas></div></div></div>
       <ul class="assume" id="bt-assume"></ul>
       <div id="bt-scan"></div>
     </section>
@@ -179,7 +174,7 @@ export async function renderPool(address: string) {
   // Same pair elsewhere and hedge venues: slower and optional, so they fill in on their own.
   api<Peers>(`/api/pool/${address}/peers`).then((d) => {
     const peersEl = document.getElementById("peers"), hedgeEl = document.getElementById("hedge");
-    if (!peersEl || !hedgeEl || location.hash !== `#/pool/${address}`) return;
+    if (!peersEl || !hedgeEl || !location.hash.startsWith(`#/pool/${address}`)) return;
     const rows = d.pools.sort((a, b) => b.tvlUsd - a.tvlUsd);
     peersEl.innerHTML = rows.length > 1
       ? `<div class="table-wrap"><table class="rows"><thead><tr><th>Venue</th><th class="num">Fee tier</th><th class="num">TVL</th><th class="num">24h volume</th><th class="num">Fee APR, 24h</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${x.address === address ? `<strong>${esc(x.chain.venue ?? x.dex.name)}</strong> (this pool)` : `<a href="#/pool/${esc(x.address)}">${esc(x.chain.venue ?? x.dex.name)}</a>`}</td><td class="num">${feeCell(x.chain)}</td><td class="num">${usd(x.tvlUsd)}</td><td class="num">${usd(x.volumeUsd.h24)}</td><td class="num">${x.chain.kind === "closed" ? "not open" : pct(x.feeApr24h, 0)}</td></tr>`).join("")}</tbody></table></div><p class="muted">Pools of the same two tokens among the 60 busiest pools of ${esc(d.base)}, with at least $10K TVL. Fee APR is each pool's average over one day.</p>`
@@ -193,7 +188,7 @@ export async function renderPool(address: string) {
   let hourly: Candle[];
   try { hourly = (await api<CandlesResponse>(`/api/pool/${address}/candles?tf=hour&agg=1&days=90`)).candles; }
   catch (e) { const el = document.getElementById("price-note"); if (el) el.textContent = `Could not load candles: ${message(e)}`; return; }
-  if (location.hash !== `#/pool/${address}`) return;
+  if (!location.hash.startsWith(`#/pool/${address}`)) return;
   if (hourly.length < 2) { $("price-note").textContent = "No trading history available for this pool."; return; }
   const latest = hourly[hourly.length - 1];
 
@@ -278,7 +273,7 @@ export async function renderPool(address: string) {
     const { samples, requested } = await (liqMemo[`${days}|${feeRate}`] ??= api(`/api/pool/${address}/liquidity?days=${days}&fee=${feeRate}`));
     if (samples.length >= 3) {
       // Single samples are noisy (roughly 0.7x to 1.2x on a deep pool): smooth with a 3-sample median.
-      const poolL = samples.map(([t], i): [number, number] => [t, median(samples.slice(Math.max(0, i - 1), i + 2).map((x) => x[1])) * mult]);
+      const poolL = smoothed(samples).map(([t, l]): [number, number] => [t, l * mult]);
       const costs = poolL.map(([, l]) => moveCost(l, p));
       return { poolL, liqText: `Pool liquidity: implied by trades at ${samples.length} of ${requested} sampled days, 3-sample median. USD to move price 1% ranged ${usd(Math.min(...costs))} to ${usd(Math.max(...costs))} (at today's price).` };
     }
@@ -301,7 +296,7 @@ export async function renderPool(address: string) {
 
   const runBacktest = async () => {
     const status = $("bt-status"), statsEl = $("bt-stats"), assume = $("bt-assume");
-    statsEl.innerHTML = ""; assume.innerHTML = ""; $("bt-charts").hidden = true;
+    statsEl.innerHTML = ""; assume.innerHTML = "";
     try {
       const { candles, deposit, feeRate, lpShare, Pa, Pb, k: fk, strategy, poolL, liqText, dataText } = await prepare((m) => { status.textContent = m; });
       const run = (k: number) => backtest({ candles, depositUsd: deposit, Pa, Pb, feeRate: feeRate * fk, lpShare, strategy, poolL: scaled(poolL, k) });
@@ -317,11 +312,9 @@ export async function renderPool(address: string) {
         stat("Time in range", pct(r.timeInRange, 0), r.timeInRange < 0.5 ? "low: treat result as rough" : "") +
         stat("Max drawdown", pct(r.maxDrawdown, 1), "position plus fees");
       const rows = thin(r.series), end = rows.at(-1)![0];
-      $("bt-charts").hidden = false;
+      $("bt-value-wrap").hidden = false;
       draw("bt-value", "line", [line("LP position plus fees", rows.map((s) => ({ x: s[0], y: s[1] + s[3] })), ACCENT), line("Holding the entry tokens", rows.map((s) => ({ x: s[0], y: s[2] })), PINK), line("Deposit", [{ x: rows[0][0], y: deposit }, { x: end, y: deposit }], INK, { borderDash: [6, 4], borderWidth: 1 })], { yFmt: (v) => usd(v), span: r.days * 86400 });
-      // Each range holds from its own start to the next one's, so a rebalance shows as a step.
-      const bound = (k: 1 | 2, label: string) => line(label, r.ranges.flatMap((g, i) => [{ x: g[0], y: g[k] }, { x: r.ranges[i + 1]?.[0] ?? end, y: g[k] }]), INK, { borderDash: [6, 4], borderWidth: 1 });
-      draw("bt-price", "line", [line("Price", rows.map((s) => ({ x: s[0], y: s[4] })), ACCENT), ...(Pa > 0 ? [bound(1, "Range")] : []), ...(Pb < Infinity ? [bound(2, "")] : [])], { yFmt: (v) => sig(v, 4), span: r.days * 86400 });
+      drawRange(rows.map((s) => ({ x: s[0], y: s[4] })), r.ranges, r.P0);
       assume.innerHTML = [
         `Range: ${rangeText(Pa, Pb)}, entered at ${sig(r.P0, 6)}, over ${r.days.toFixed(1)} days. The cost of the entry swap is ignored.`,
         !managed ? "Passive: never rebalanced; fees are held in USD and not reinvested." : [
@@ -339,9 +332,92 @@ export async function renderPool(address: string) {
         ...modelNotes(),
       ].filter(Boolean).map((t) => `<li>${t}</li>`).join("");
       status.textContent = "";
-    } catch (e) { status.textContent = message(e); }
+    } catch (e) { status.textContent = message(e); $("bt-value-wrap").hidden = true; }
   };
   $("bt-run").onclick = runBacktest;
+
+  // The range can be set on the chart itself: drag either dashed line and the backtest reruns on release.
+  const canvas = $<HTMLCanvasElement>("bt-price"), hint = $("bt-drag");
+  let entry: [lower: number, upper: number] = [0, Infinity], entryPrice = 0, drawn = 0, grab: 0 | 1 | null = null;
+  const finite = (v: number) => v > 0 && v < Infinity;
+  const away = (v: number) => `${sig(v, 5)} (${signedPct(v / entryPrice - 1, 1)} from entry)`;
+  /** Price with the range over it. Each range holds from its own start to the next one's, so a rebalance shows as a step. */
+  function drawRange(price: Point[], ranges: [t: number, lower: number, upper: number][], P0: number) {
+    const end = price.at(-1)!.x;
+    drawn++; entry = [ranges[0][1], ranges[0][2]]; entryPrice = P0;
+    const bound = (k: 0 | 1, label: string) => line(label, ranges.flatMap((g, i) => [{ x: g[0], y: g[k + 1] }, { x: ranges[i + 1]?.[0] ?? end, y: g[k + 1] }]), INK, { borderDash: [6, 4], borderWidth: 1, bound: k });
+    draw("bt-price", "line", [line("Price", price, ACCENT), ...(finite(entry[0]) ? [bound(0, "Range")] : []), ...(finite(entry[1]) ? [bound(1, "")] : [])], { yFmt: (v) => sig(v, 4), span: end - price[0].x, grace: "15%" });
+    hint.textContent = entry.some(finite) ? "Drag either dashed line to move the range. The backtest reruns when you let go." : "Full range: there is no bound to drag.";
+  }
+  /** The range the form describes, over hourly candles, until a backtest replaces it with its own. */
+  let longer: Promise<CandlesResponse> | null = null, shown = "";
+  const preview = async () => {
+    const key = ["days", "range", "lower", "upper"].map(val).join("|"), mine = drawn;
+    if (key === shown) return;
+    shown = key;
+    const days = Number(val("days"));
+    // 90 days are already loaded; a longer period is fetched once, and is what the backtest itself will read.
+    const all = days <= 90 ? hourly : (await (longer ??= api<CandlesResponse>(`/api/pool/${address}/candles?tf=hour&agg=1&days=180`)).catch(() => ({ candles: hourly }))).candles;
+    const rows = thin(all.filter((k) => k[0] >= latest[0] - days * 86400));
+    if (mine !== drawn || rows.length < 2 || !document.getElementById("bt-price")) return; // a result, or another page, is on screen
+    let Pa = 0, Pb = Infinity;
+    try { ({ Pa, Pb } = inputs(rows[0][1])); } catch { /* an invalid field is reported when the backtest runs */ }
+    drawRange(rows.map((k) => ({ x: k[0], y: k[4] })), [[rows[0][0], Pa, Pb]], rows[0][1]);
+  };
+  form.addEventListener("change", preview);
+  // A link can carry settings, e.g. #/pool/<address>?days=30&range=0.05&trigger=exit&run=1: the analyst's results open this way.
+  const asked = new URLSearchParams(location.hash.split("?")[1] ?? "");
+  for (const [name, value] of asked) {
+    const el = form.elements.namedItem(name);
+    if (el instanceof HTMLInputElement || (el instanceof HTMLSelectElement && [...el.options].some((o) => o.value === value))) el.value = value;
+  }
+  if ([...asked].length) form.dispatchEvent(new Event("change"));
+  else preview();
+  if (asked.get("run") === "1") { $("backtest").scrollIntoView(); runBacktest(); }
+
+  const pixel = (e: { clientY: number }) => e.clientY - canvas.getBoundingClientRect().top;
+  /** The bound within reach of a pointer at this height, if any. */
+  const reach = (y: number): 0 | 1 | null => {
+    const scale = Chart.getChart(canvas)?.scales.y;
+    if (!scale) return null;
+    const gap = entry.map((v) => (finite(v) ? Math.abs(scale.getPixelForValue(v) - y) : Infinity));
+    const k = gap[0] <= gap[1] ? 0 : 1;
+    return gap[k] <= 14 ? k : null;
+  };
+  canvas.addEventListener("pointerdown", (e) => {
+    grab = reach(pixel(e));
+    const chart = Chart.getChart(canvas);
+    if (grab === null || !chart) return;
+    canvas.setPointerCapture(e.pointerId);
+    // Hold the axis still while a line moves, or the scale would slide under the pointer.
+    Object.assign(chart.options.scales.y, { min: chart.scales.y.min, max: chart.scales.y.max });
+  });
+  canvas.addEventListener("pointermove", (e) => {
+    const chart = Chart.getChart(canvas);
+    if (grab === null || !chart) { canvas.style.cursor = reach(pixel(e)) === null ? "" : "ns-resize"; return; }
+    const { min, max } = chart.scales.y, next: [number, number] = [...entry];
+    next[grab] = Math.min(max, Math.max(min, chart.scales.y.getValueForPixel(pixel(e))));
+    if (!(next[0] >= 0 && next[grab] > 0 && next[1] > next[0])) return; // the lower bound stays below the upper one
+    entry = next;
+    const held = chart.data.datasets.find((d: { bound?: number }) => d.bound === grab), xs = chart.scales.x;
+    held.data = [{ x: xs.min, y: next[grab] }, { x: xs.max, y: next[grab] }];
+    chart.update("none");
+    hint.textContent = `Lower ${finite(entry[0]) ? away(entry[0]) : "open"} · upper ${finite(entry[1]) ? away(entry[1]) : "open"}`;
+  });
+  const drop = () => {
+    if (grab === null) return;
+    grab = null;
+    field("range").value = "custom";
+    field("lower").value = String(finite(entry[0]) ? +entry[0].toPrecision(6) : 0);
+    if (finite(entry[1])) field("upper").value = String(+entry[1].toPrecision(6));
+    shown = ["days", "range", "lower", "upper"].map(val).join("|"); // the chart already shows this range
+    form.dispatchEvent(new Event("change")); // shows the price fields and refreshes the forecast
+    runBacktest();
+  };
+  canvas.addEventListener("pointerup", drop);
+  canvas.addEventListener("pointercancel", drop);
+  // A touch that starts on a line moves the line; any other touch scrolls the page as usual.
+  canvas.addEventListener("touchstart", (e) => { if (reach(pixel(e.touches[0])) !== null) e.preventDefault(); }, { passive: false });
 
   // Suggestions: every preset width against every way of managing it, ranked on the first two thirds
   // of the period and then shown on the last third, which the ranking never saw.
@@ -350,10 +426,8 @@ export async function renderPool(address: string) {
     out.innerHTML = "";
     try {
       const { candles, deposit, feeRate, lpShare, k: fk, strategy: mine, poolL } = await prepare((m) => { status.textContent = m; });
-      const manage: Strategy[] = full ? [{}] : [{}, { trigger: "exit" }, { trigger: "exit", baseShare: "keep" }, { trigger: "exit", waitHours: 4 }, { trigger: "exit", waitHours: 24 }, { trigger: "schedule", everyHours: 24 }, { trigger: "schedule", everyHours: 168 }];
-      const candidates = (full ? [Infinity] : [0.02, 0.05, 0.1, 0.2, 0.5]).flatMap((width) => manage.flatMap((m) => [0, 24].map((compoundHours) => (
-        { width, strategy: { trigger: "never", waitHours: 0, everyHours: 24, baseShare: 0.5, ...m, compoundHours, swapCost: mine.swapCost, txCostUsd: mine.txCostUsd } satisfies Strategy }))));
-      const ranked = scan({ candles, depositUsd: deposit, feeRate: feeRate * fk, lpShare, poolL }, candidates);
+      const tried = candidates(full, { swapCost: mine.swapCost, txCostUsd: mine.txCostUsd });
+      const ranked = scan({ candles, depositUsd: deposit, feeRate: feeRate * fk, lpShare, poolL }, tried);
       const best = ranked[0], shown = ranked.slice(0, 8);
       const unseenRank = [...ranked].sort((a, b) => b.unseen.netVsHodl - a.unseen.netVsHodl).indexOf(best) + 1;
       const d1 = best.seen.days.toFixed(0), d2 = best.unseen.days.toFixed(0), beat = ranked.filter((x) => x.unseen.netVsHodl > 0).length;
@@ -378,23 +452,13 @@ export async function renderPool(address: string) {
   };
 
   let steps = 168;
-  // Headline: what a unit of liquidity at the price earned in fees for each dollar it lost to arbitrage (LVR).
-  // Both sides run over the same hours and each hour uses its own pool liquidity, so TVL never enters.
-  (async () => {
-    try {
-      if (!ok(lpTake)) throw new Error("needs a fee tier");
-      const { poolL } = await poolLiquidity(90, c.feeRate ?? 0, 1, () => {});
-      let fees = 0, loss = 0;
-      for (let i = 1; i < hourly.length; i++) {
-        const [, , , , close, vol, q] = hourly[i], r = Math.log(close / hourly[i - 1][4]);
-        fees += (vol * lpTake * feeK) / poolLAt(poolL, hourly, i);
-        loss += (r * r * Math.sqrt(close) * q) / 4; // LVR per unit of liquidity: r^2 * sqrt(P) / 4, in USD
-      }
-      if (!(loss > 0)) throw new Error("price did not move");
-      const ratio = fees / loss, paid = ratio >= 1;
-      lvrStat("$" + ratio.toFixed(2), `last ${Math.round(hourly.length / 24)} days, liquidity at the price. ${paid ? "Above" : "Below"} $1: LPs were ${paid ? "" : "not "}paid for the risk`, paid ? "positive" : "negative");
-    } catch (e) { const why = message(e); lvrStat("n/a", why.length < 50 ? why : "no liquidity estimate"); }
-  })();
+  // Headline: what liquidity at the price earned in fees for each dollar it lost to arbitrage (LVR).
+  // The server works it out, so this tile and the overview's ranking are one number.
+  api<PoolRisk>(`/api/pool/${address}/risk`).then((r) => {
+    if (!ok(r.feesPerLoss)) return lvrStat("n/a", r.why ?? "no estimate");
+    const paid = r.feesPerLoss >= 1;
+    lvrStat("$" + r.feesPerLoss.toFixed(2), `last ${r.days} days, ${r.samples >= 3 ? "liquidity at the price" : "today's liquidity held throughout"}. ${paid ? "Above" : "Below"} $1: LPs were ${paid ? "" : "not "}paid for the risk`, paid ? "positive" : "negative");
+  }).catch(() => lvrStat("n/a", "could not be worked out"));
 
   let fcRun = 0;
   const runForecast = async () => {

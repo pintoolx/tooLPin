@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backtest, baseShareAt, forecast, gbmInRangeProb, impliedLiquidity, inRangeShare, lvrRate, positionFor, positionValue, rangeAround, realizedVol, scan, type Candle, type Trade } from "../lib/engine.js";
+import { backtest, baseShareAt, feesPerLoss, forecast, gbmInRangeProb, impliedLiquidity, inRangeShare, lvrRate, positionFor, positionValue, rangeAround, realizedVol, robustVol, scan, smoothed, type Candle, type Trade } from "../lib/engine.js";
 
 const near = (a: number, b: number, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} != ${b}`);
 const candle = (t: number, o: number, h: number, l: number, c: number, vol = 0, q = 1): Candle => [t, o, h, l, c, vol, q];
@@ -145,4 +145,24 @@ test("the strategy scan ranks on one period and reports the other", () => {
   assert.ok(rows[0].seen.netVsHodl >= rows[1].seen.netVsHodl && rows[1].seen.netVsHodl >= rows[2].seen.netVsHodl);
   near(rows[0].seen.days + rows[0].unseen.days, 300 / 24, 1e-9);
   assert.ok(rows.find((r) => r.strategy.trigger === "exit")!.unseen.rebalances > 0);
+});
+
+test("fees per dollar of arbitrage loss: closed form, and liquidity samples are smoothed by their neighbours", () => {
+  // One candle: price 100 -> 104, $50,000 traded, 0.2% to LPs, pool liquidity 1,000, quote worth $1.
+  const candles: Candle[] = [[0, 100, 100, 100, 100, 0, 1], [3600, 100, 104, 100, 104, 50000, 1]];
+  const fees = (50000 * 0.002) / 1000, loss = (Math.log(1.04) ** 2 * Math.sqrt(104)) / 4;
+  near(feesPerLoss(candles, 1000, 0.002)!, fees / loss);
+  near(feesPerLoss(candles, 2000, 0.002)!, fees / loss / 2); // twice the liquidity shares the same fees
+  assert.equal(feesPerLoss([candles[0], [3600, 100, 100, 100, 100, 50000, 1]], 1000, 0.002), null); // no move, no loss
+  assert.deepEqual(smoothed([[1, 10], [2, 90], [3, 12], [4, 11]]), [[1, 90], [2, 12], [3, 12], [4, 12]]);
+});
+
+test("robust volatility ignores a bad print that doubles the classic figure", () => {
+  // Hourly closes stepping 1% up and down, with one wild candle.
+  const closes = Array.from({ length: 200 }, (_, i) => (i % 2 ? 101 : 100));
+  const plain = closes.map((c, i): Candle => [i * 3600, c, c, c, c, 0, 1]);
+  const spiked = plain.map((k, i): Candle => (i === 100 ? [k[0], 150, 150, 150, 150, 0, 1] : k));
+  near(robustVol(spiked)!, robustVol(plain)!);
+  assert.ok(realizedVol(spiked)! > 2 * realizedVol(plain)!);
+  near(robustVol(plain)!, 1.4826 * Math.log(1.01) * Math.sqrt(31557600 / 3600));
 });

@@ -176,6 +176,13 @@ export function backtest({ candles, depositUsd, Pa, Pb, feeRate, lpShare = 1, po
 
 export interface Candidate { /** Distance to each bound as a fraction of the entry price; Infinity is full range. */ width: number; strategy: Strategy }
 
+/** The setups the suggestions try: five widths (or full range), seven ways of managing the range, fees held aside or reinvested daily. */
+export function candidates(full: boolean, costs: Pick<Strategy, "swapCost" | "txCostUsd">): Candidate[] {
+  const manage: Strategy[] = full ? [{}] : [{}, { trigger: "exit" }, { trigger: "exit", baseShare: "keep" }, { trigger: "exit", waitHours: 4 }, { trigger: "exit", waitHours: 24 }, { trigger: "schedule", everyHours: 24 }, { trigger: "schedule", everyHours: 168 }];
+  return (full ? [Infinity] : [0.02, 0.05, 0.1, 0.2, 0.5]).flatMap((width) => manage.flatMap((m) => [0, 24].map((compoundHours) => (
+    { width, strategy: { trigger: "never", waitHours: 0, everyHours: 24, baseShare: 0.5, ...m, compoundHours, ...costs } satisfies Strategy }))));
+}
+
 /**
  * Ranks candidate setups on the first `split` share of the candles and reports how each did on
  * the rest, which played no part in the ranking: the second figure is the honest one.
@@ -222,6 +229,27 @@ export function impliedLiquidity(trades: Trade[], { feeRate = 0, per = 300, minM
 }
 
 /** Annualised volatility of close-to-close log returns. */
+/** [t, L] samples with each value replaced by the median of itself and its neighbours: one estimate alone is noisy. */
+export function smoothed(samples: [t: number, L: number][]): [t: number, L: number][] {
+  const mid = (a: number[]) => a.sort((x, y) => x - y)[Math.floor(a.length / 2)];
+  return samples.map(([t], i) => [t, mid(samples.slice(Math.max(0, i - 1), i + 2).map((s) => s[1]))]);
+}
+
+/**
+ * Dollars of fees earned per dollar lost to arbitrage (loss-versus-rebalancing) by liquidity at the price.
+ * Each candle uses its own pool liquidity, so TVL never enters. `lpTake` is the fraction of volume paid to LPs.
+ * Null when the price never moved.
+ */
+export function feesPerLoss(candles: Candle[], poolL: PoolL, lpTake: number): number | null {
+  let fees = 0, loss = 0;
+  for (let i = 1; i < candles.length; i++) {
+    const [, , , , close, volume, quoteUsd] = candles[i], r = Math.log(close / candles[i - 1][4]);
+    fees += (volume * lpTake) / poolLAt(poolL, candles, i);
+    loss += (r * r * Math.sqrt(close) * quoteUsd) / 4; // LVR of one unit of liquidity over the candle
+  }
+  return loss > 0 ? fees / loss : null;
+}
+
 export function realizedVol(candles: Candle[]): number | null {
   const r: number[] = [];
   for (let i = 1; i < candles.length; i++) if (candles[i][4] > 0 && candles[i - 1][4] > 0) r.push(Math.log(candles[i][4] / candles[i - 1][4]));
@@ -229,6 +257,16 @@ export function realizedVol(candles: Candle[]): number | null {
   const mean = r.reduce((a, b) => a + b, 0) / r.length;
   const variance = r.reduce((a, b) => a + (b - mean) ** 2, 0) / (r.length - 1);
   return Math.sqrt(variance * (YEAR / (candles[1][0] - candles[0][0])));
+}
+
+/** Yearly volatility from the median move between closes. Unlike the standard deviation, a few bad prints do not move it. */
+export function robustVol(candles: Candle[]): number | null {
+  const r: number[] = [];
+  for (let i = 1; i < candles.length; i++) if (candles[i][4] > 0 && candles[i - 1][4] > 0) r.push(Math.abs(Math.log(candles[i][4] / candles[i - 1][4])));
+  if (r.length < 2) return null;
+  r.sort((a, b) => a - b);
+  // 1.4826 scales a median absolute deviation to a standard deviation for normally distributed moves.
+  return 1.4826 * r[Math.floor(r.length / 2)] * Math.sqrt(YEAR / (candles[1][0] - candles[0][0]));
 }
 
 function normCdf(z: number) {

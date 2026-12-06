@@ -50,6 +50,11 @@ export interface Pool extends PoolMarket { chain: ChainInfo; feeApr24h: number |
 /** Overview categories: SOL / BTC / ETH pairs, pairs of two dollar-priced tokens, tokenized stocks and RWA, pools under a week old. */
 export type Tag = "major" | "dollar" | "stock" | "new";
 export interface TopPool extends Pool { tags: Tag[] }
+/**
+ * What liquidity at the price earned in fees per dollar it lost to arbitrage, over up to 90 days.
+ * `feesPerLoss` is null when it cannot be worked out; `why` then says so.
+ */
+export interface PoolRisk { feesPerLoss: number | null; days: number; samples: number; why?: string }
 
 export interface TokenHealth {
   mint: string; symbol: string; name: string; coinId: string | null; image: string | null;
@@ -79,6 +84,8 @@ export interface PoolDetail extends Pool {
   venue: (VenueStats & { modelLpFees24h: number | null }) | null;
   /** Independent estimates of liquidity at the current price, in sqrt(base x quote) units. */
   liquidity: { onchain: number | null; reserves: number | null; implied: LiquidityEstimate | null; depth: { upUsd: number; downUsd: number; liquidity: number } | null };
+  /** Fee calibration against the venue's own figures: multiply modelled fees by `k`. `why` is empty when k is 1. */
+  feeModel: { k: number; why: string };
   recent: { trades: number; seconds: number; volumeUsd: number; top5Share: number | null; top: { address: string; share: number }[]; tape: TapeTrade[] };
 }
 
@@ -97,4 +104,4 @@ export interface StockAsset {
   referenceSource: string;
   pools: StockPool[];
 }
-export interface Status { plan: string; monthlyCredit: number; used: number; remaining: number; session: { calls: number; cacheHits: number } }
+export interface Status { plan: string; monthlyCredit: number; used: number; remaining: number; session: { calls: number; cacheHits: number }; /** Whether this server has an Anthropic key, so the analyst can run. */ analyst?: boolean }

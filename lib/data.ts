@@ -2,8 +2,8 @@
 // CoinGecko responses are untyped JSON:API documents; they become typed shapes (lib/types.ts) here.
 import { cg, HttpError, usage } from "./cg.js";
 import { chainInfo } from "./chain.js";
-import { impliedLiquidity, type Candle, type Trade } from "./engine.js";
-import type { CandlesResponse, ChainInfo, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool } from "./types.js";
+import { feesPerLoss, impliedLiquidity, robustVol, smoothed, type Candle, type PoolL, type Trade } from "./engine.js";
+import type { CandlesResponse, ChainInfo, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueStats } from "./types.js";
 import { venueStats } from "./venue.js";
 
 const NET = "/onchain/networks/solana";
@@ -139,22 +139,33 @@ async function depth(pool: PoolMarket): Promise<PoolDetail["liquidity"]["depth"]
   return { upUsd: match.t.cost_to_move_up_usd, downUsd: match.t.cost_to_move_down_usd, liquidity: usd / pool.quoteUsd / (Math.sqrt(pool.price) * (Math.sqrt(1.02) - 1)) };
 }
 
+/** Where the fee is not readable from the pool account (a DAMM v2 fee schedule, DLMM Pro), take the venue's current figure. */
+function venueFee<T extends Pool>(p: T, venue: VenueStats | null): T {
+  if (p.chain.feeRate != null || p.chain.kind === "closed" || !venue?.feeRate) return p;
+  const chain: ChainInfo = { ...p.chain, feeRate: venue.feeRate, lpShare: p.chain.lpShare ?? venue.lpShare ?? 1, verified: false, note: `Fee tier taken from ${venue.source}, not from the chain${venue.scheduleActive ? "; this pool's fee schedule is still decaying, so it will fall further" : ""}.` };
+  return { ...p, chain, feeApr24h: feeApr(p, chain) };
+}
+
+/** Fee calibration: where the venue's own figures show the plain model is off, start from the venue's ratio. */
+function feeModel(c: ChainInfo, v: VenueStats | null): PoolDetail["feeModel"] {
+  const lpTake = c.feeRate != null ? c.feeRate * (c.lpShare ?? 1) : 0;
+  const k = c.kind === "dlmm" && v?.lifetimeLpTake && lpTake > 0 ? +(v.lifetimeLpTake / lpTake).toFixed(3) : 1;
+  if (k === 1 || !(k > 0.2 && k < 5)) return { k: 1, why: "" };
+  return { k, why: `Meteora reports that LPs in this pool have earned ${(v!.lifetimeLpTake! * 100).toFixed(4)}% of volume over its life, against a base fee of ${(lpTake * 100).toFixed(4)}%: the variable fee makes up the difference.` };
+}
+
 /** Pool page: market data, on-chain fee tier, liquidity estimates, token health, recent flow. */
 export async function pool(address: string): Promise<PoolDetail> {
   const json = await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex&include_volume_breakdown=true&include_composition=true`, 30);
-  const [p] = await withChain([mapPool(json.data, index(json))]);
+  const [onChain] = await withChain([mapPool(json.data, index(json))]);
   const [info, recent, stockMints, depthNow, venue] = await Promise.all([
     cg(`${NET}/pools/${address}/info`, 3600).catch(() => ({ data: [] })),
     tradePages(`${NET}/pools/${address}/trades?per_page=300`, 3, 60).catch(() => []),
     rwaMints().catch(() => new Map<string, StockRef>()),
-    depth(p).catch(() => null),
-    venueStats(address, p.chain),
+    depth(onChain).catch(() => null),
+    venueStats(address, onChain.chain),
   ]);
-  // Where the fee is not readable from the pool account (a DAMM v2 fee schedule, DLMM Pro), take the venue's current figure.
-  if (p.chain.feeRate == null && p.chain.kind !== "closed" && venue?.feeRate) {
-    p.chain = { ...p.chain, feeRate: venue.feeRate, lpShare: p.chain.lpShare ?? venue.lpShare ?? 1, verified: false, note: `Fee tier taken from ${venue.source}, not from the chain${venue.scheduleActive ? "; this pool's fee schedule is still decaying, so it will fall further" : ""}.` };
-    p.feeApr24h = feeApr(p, p.chain);
-  }
+  const p = venueFee(onChain, venue);
   const trades = toTrades(recent, p.quote.mint);
   const feeRate = p.chain.feeRate ?? 0;
   const c = p.composition;
@@ -169,6 +180,7 @@ export async function pool(address: string): Promise<PoolDetail> {
     stockSide: stockMints.has(p.base.mint) ? "base" : stockMints.has(p.quote.mint) ? "quote" : null,
     // Model check: what the venue itself reports for the same 24 hours.
     venue: venue && { ...venue, modelLpFees24h: p.chain.feeRate != null ? p.volumeUsd.h24 * p.chain.feeRate * (p.chain.lpShare ?? 1) : null },
+    feeModel: feeModel(p.chain, venue),
     liquidity: {
       onchain: p.chain.liquidity ?? null,
       // Constant-product pools: L = sqrt(x * y), exact from CoinGecko's pool composition.
@@ -220,15 +232,15 @@ export async function candles(address: string, tf = "hour", agg = "1", days: str
 }
 
 /** Pool liquidity implied by trades at up to 30 evenly spaced moments in the past `days`. */
-export async function liquidityHistory(address: string, days: string | number = 30, feeRate: string | number = 0): Promise<LiquidityHistory> {
-  const json = await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300);
-  const quoteMint: string = json.data.relationships.quote_token.data.id.replace(/^solana_/, "");
+export async function liquidityHistory(address: string, days: string | number = 30, feeRate: string | number = 0, quote?: string): Promise<LiquidityHistory> {
+  const quoteMint: string = quote ?? (await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300)).data.relationships.quote_token.data.id.replace(/^solana_/, "");
   const span = Math.min(Math.max(Number(days) || 30, 1), 180);
   const every = Math.ceil(span / 30) * DAY;
   const today = Math.floor(Date.now() / 1000 / DAY) * DAY;
   const iso = (t: number) => new Date(t * 1000).toISOString().slice(0, 16);
   const stamps: number[] = [];
-  for (let t = today - span * DAY; t < today; t += every) stamps.push(t);
+  // A fixed grid of days, so tomorrow's request reuses today's samples instead of shifting them all.
+  for (let t = Math.ceil((today - span * DAY) / every) * every; t < today; t += every) stamps.push(t);
   const samples = await Promise.all(stamps.map(async (t): Promise<[number, number] | null> => {
     // The last 900 trades before noon UTC of the sample day.
     const raw = await tradePages(`${NET}/pools/${address}/trades/range?from=${iso(t - DAY / 2)}&to=${iso(t + DAY / 2)}&per_page=300`, 3, Infinity).catch(() => []);
@@ -239,11 +251,76 @@ export async function liquidityHistory(address: string, days: string | number = 
   return { samples: samples.filter((s) => s !== null), requested: stamps.length };
 }
 
+/** Yearly volatility of hourly closes, by the median move, below which a pair counts as pegged. Measured pools fall under 4% or over 20%. */
+const STABLE_VOL = 0.05;
+
+/** Fees per dollar of arbitrage loss over the last 90 days of hourly candles; the overview passes the pool it already holds. */
+export async function risk(address: string, known?: Pool): Promise<PoolRisk> {
+  const none = (why: string, days = 0, samples = 0): PoolRisk => ({ feesPerLoss: null, days, samples, why });
+  const onChain = known ?? (await withChain([await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300).then((j) => mapPool(j.data, index(j)))]))[0];
+  if (onChain.chain.kind === "closed") return none("not open to LPs");
+  const venue = await venueStats(address, onChain.chain);
+  const { chain, quote } = venueFee(onChain, venue);
+  if (chain.feeRate == null) return none("needs a fee tier");
+  const [{ candles: hourly }, history] = await Promise.all([candles(address, "hour", "1", 90), liquidityHistory(address, 90, chain.feeRate, quote.mint)]);
+  const days = Math.round(hourly.length / 24), samples = history.samples.length;
+  if (hourly.length < 48) return none("under two days of history", days, samples);
+  // Two dollar tokens, or a staked token against its base, barely move: what the candles show is the bounce
+  // between ticks, not arbitrage loss, so the ratio would be noise.
+  if ((robustVol(hourly) ?? 0) < STABLE_VOL) return none("price too stable to measure", days, samples);
+  // Too few trades to sample the past: fall back to today's liquidity, read on chain or, for a constant-product
+  // pool, worked out exactly from its reserves as sqrt(x * y).
+  let poolL: PoolL | undefined = samples >= 3 ? smoothed(history.samples) : chain.liquidity;
+  if (!poolL && chain.kind === "full" && !venue?.range) {
+    const c = mapPool((await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex&include_volume_breakdown=true&include_composition=true`, 300)).data, new Map()).composition;
+    if (c && c.base > 0 && c.quote > 0) poolL = Math.sqrt(c.base * c.quote);
+  }
+  if (!poolL) return none("no liquidity estimate", days, samples);
+  const ratio = feesPerLoss(hourly, poolL, chain.feeRate * (chain.lpShare ?? 1) * feeModel(chain, venue).k);
+  return ratio == null ? none("price did not move", days, samples) : { feesPerLoss: ratio, days, samples };
+}
+
+/**
+ * What a server-side backtest of a pool needs: candles for the period, pool liquidity through it and the fee LPs earn.
+ * It reads the same candles and samples the pool page does, so both arrive at the same result.
+ */
+export async function modelInputs(address: string, days: number, hourly = false) {
+  const [onChain] = await withChain([await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300).then((j) => mapPool(j.data, index(j)))]);
+  const venue = await venueStats(address, onChain.chain);
+  const pool = venueFee(onChain, venue), c = pool.chain;
+  if (c.kind === "closed") throw new HttpError(400, "This pool is not open to LPs.");
+  if (c.feeRate == null) throw new HttpError(400, "This pool's fee tier could not be read.");
+  const [tf, agg] = hourly ? ["hour", "1"] : days <= 30 ? ["minute", "5"] : days <= 90 ? ["minute", "15"] : ["hour", "1"];
+  const [{ candles: rows }, history] = await Promise.all([candles(address, tf, agg, days), liquidityHistory(address, days, c.feeRate, pool.quote.mint)]);
+  if (rows.length < 10) throw new HttpError(400, "Not enough trading history in this period.");
+  const poolL = history.samples.length >= 3 ? smoothed(history.samples) : c.liquidity;
+  if (!poolL) throw new HttpError(400, "No liquidity estimate is available for this pool.");
+  return { pool, candles: rows, poolL, feeRate: c.feeRate * feeModel(c, venue).k, lpShare: c.lpShare ?? 1, full: c.kind === "full" || c.kind === "unknown" };
+}
+
+const riskDone = new Map<string, PoolRisk>();
+let riskRun: Promise<void> | null = null, riskAt = 0;
+/**
+ * Works through the overview's pools in the background, one at a time, at most once every six hours.
+ * A pool's first run reads about 100 pages; the pause after it keeps the average near 400 calls a minute.
+ */
+function refreshRisk(pools: Pool[]) {
+  if (riskRun || Date.now() - riskAt < 6 * 3600e3) return;
+  riskRun = (async () => {
+    for (const p of pools) {
+      const before = usage.calls, started = Date.now();
+      riskDone.set(p.address, await risk(p.address, p).catch((e) => ({ feesPerLoss: null, days: 0, samples: 0, why: (e as Error).message.slice(0, 80) })));
+      await new Promise((r) => setTimeout(r, Math.max(0, (usage.calls - before) * 150 - (Date.now() - started))));
+    }
+    riskAt = Date.now();
+  })().finally(() => { riskRun = null; });
+}
+
 // Wrapped and bridged tokens are hedged with perpetuals on the asset they track. Add ids as they come up.
 const UNDERLYING: Record<string, string> = { "wrapped-solana": "solana", "ethereum-wormhole": "ethereum", weth: "ethereum", "coinbase-wrapped-btc": "bitcoin", "wrapped-btc-wormhole": "bitcoin", "wrapped-bitcoin": "bitcoin", "omnibridge-bridged-zcash-solana": "zcash" };
 
 /** The 100 busiest listed pools holding at least $100K, tagged by category, for the overview page. */
-export async function top(): Promise<{ pools: TopPool[] }> {
+export async function top(): Promise<{ pools: TopPool[]; risk: Record<string, PoolRisk> }> {
   const [stockMints, pages] = await Promise.all([
     rwaMints().catch(() => new Map<string, StockRef>()),
     Promise.all([1, 2, 3, 4, 5].map((n) => cg(`/onchain/pools/megafilter?networks=solana&include=base_token,quote_token,dex&sort=h24_volume_usd_desc&reserve_in_usd_min=100000&checks=on_coingecko&page=${n}`, 120))),
@@ -256,7 +333,9 @@ export async function top(): Promise<{ pools: TopPool[] }> {
   const dollar = (usd: number) => Math.abs(usd - 1) < 0.01;
   const weekAgo = Date.now() - 7 * DAY * 1000;
   // One on-chain lookup for all of them: public RPC endpoints reject bursts of parallel calls.
-  return { pools: (await withChain(pools)).map((p) => {
+  const withFees = await withChain(pools);
+  refreshRisk(withFees.filter((p) => p.chain.kind !== "closed"));
+  return { risk: Object.fromEntries(withFees.flatMap((p) => { const r = riskDone.get(p.address); return r ? [[p.address, r]] : []; })), pools: withFees.map((p) => {
     const tags: Tag[] = [];
     if (stockMints.has(p.base.mint) || stockMints.has(p.quote.mint)) tags.push("stock");
     else if (dollar(p.baseUsd) && dollar(p.quoteUsd)) tags.push("dollar");

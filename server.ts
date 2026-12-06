@@ -1,8 +1,9 @@
 // HTTP server: static UI from web/ and a small JSON API. The CoinGecko key stays here.
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { analyse, enabled, type AgentEvent, type Goal } from "./lib/agent.js";
 import { HttpError } from "./lib/cg.js";
 import * as data from "./lib/data.js";
 
@@ -15,14 +16,48 @@ async function api(path: string, q: Record<string, string>) {
   if (path === "/api/top") return data.top();
   if (path === "/api/pools") return data.screener(q);
   if (path === "/api/stocks") return data.stocks();
-  if (path === "/api/status") return data.status();
-  const m = path.match(/^\/api\/pool\/([^/]+)(?:\/(candles|liquidity|peers))?$/);
+  if (path === "/api/status") return { ...(await data.status()), analyst: enabled() };
+  const m = path.match(/^\/api\/pool\/([^/]+)(?:\/(candles|liquidity|peers|risk))?$/);
   if (!m) throw new HttpError(404, "Unknown API route.");
   if (!data.isAddress(m[1])) throw new HttpError(400, "Not a Solana address.");
   if (m[2] === "candles") return data.candles(m[1], q.tf, q.agg, q.days);
   if (m[2] === "liquidity") return data.liquidityHistory(m[1], q.days, q.fee);
   if (m[2] === "peers") return data.peers(m[1]);
+  if (m[2] === "risk") return data.risk(m[1]);
   return data.pool(m[1]);
+}
+
+// The analyst spends the operator's Anthropic credit, so runs are rationed: two at a time and a set number an hour.
+const RUNS_PER_HOUR = Number(process.env.AGENT_RUNS_PER_HOUR) || 20;
+const runs: number[] = [];
+let running = 0;
+
+function goalFrom(q: Record<string, string>): Goal {
+  const depositUsd = Number(q.deposit), days = Number(q.days), { assets, appetite } = q;
+  if (!(depositUsd >= 10 && depositUsd <= 1e8)) throw new HttpError(400, "Deposit must be between $10 and $100M.");
+  if (days !== 7 && days !== 30 && days !== 90) throw new HttpError(400, "Horizon must be 7, 30 or 90 days.");
+  if (assets !== "any" && assets !== "major" && assets !== "dollar" && assets !== "stock") throw new HttpError(400, "Unknown asset choice.");
+  if (appetite !== "low" && appetite !== "medium" && appetite !== "high") throw new HttpError(400, "Unknown risk appetite.");
+  // The note is free text from the visitor: plain characters only, capped in length.
+  return { depositUsd, days, assets, appetite, note: (q.note ?? "").replace(/[^\p{L}\p{N} .,;:!?'()%$/+-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 300) };
+}
+
+/** Streams one analyst run as lines of JSON, one event per line. */
+async function analyst(req: IncomingMessage, res: ServerResponse, q: Record<string, string>) {
+  if (!enabled()) throw new HttpError(503, "The analyst is not set up on this server: ANTHROPIC_API_KEY is missing.");
+  // A page on another site must not be able to start a run from a visitor's browser.
+  const site = req.headers["sec-fetch-site"];
+  if (site && site !== "same-origin" && site !== "none") throw new HttpError(403, "Cross-site requests are not accepted.");
+  const goal = goalFrom(q), now = Date.now();
+  while (runs.length && now - runs[0] > 3600e3) runs.shift();
+  if (running >= 2) throw new HttpError(429, "The analyst is busy with other runs. Try again in a minute.");
+  if (runs.length >= RUNS_PER_HOUR) throw new HttpError(429, "The analyst has reached its hourly limit on this server. Try again later.");
+  runs.push(now); running++;
+  const stop = new AbortController();
+  res.on("close", () => stop.abort());
+  res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-accel-buffering": "no" });
+  try { await analyse(goal, (e: AgentEvent) => { res.write(JSON.stringify(e) + "\n"); }, stop.signal); }
+  finally { running--; res.end(); }
 }
 
 createServer(async (req, res) => {
@@ -30,6 +65,7 @@ createServer(async (req, res) => {
   const send = (status: number, type: string, body: string | Buffer, cache = "no-store") => { res.writeHead(status, { "content-type": type, "cache-control": cache }); res.end(body); };
   try {
     if (req.method !== "GET") return send(405, "text/plain", "Method not allowed");
+    if (url.pathname === "/api/analyst") return await analyst(req, res, Object.fromEntries(url.searchParams));
     if (url.pathname.startsWith("/api/")) {
       return send(200, "application/json", JSON.stringify(await api(url.pathname, Object.fromEntries(url.searchParams))), "public, max-age=20");
     }
