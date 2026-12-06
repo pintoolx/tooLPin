@@ -1,0 +1,244 @@
+// LP maths shared by the server, the browser and the tests. No dependencies.
+//
+// Conventions: price P is "quote token per base token" in human units; a position is
+// a Uniswap-v3 style range [Pa, Pb] with liquidity L. Full range is Pa = 0, Pb = Infinity.
+// A candle is [t, open, high, low, close, volumeUsd, quoteUsd] where prices are P and
+// quoteUsd is the USD price of one quote token at the close.
+//
+// ponytail: one range model for every venue. Exact for Orca / Raydium CLMM and for
+// full-range pools; Meteora DLMM "spot" shape is approximated by it (the shapes differ
+// by the sqrt-price weighting across the range, small for narrow ranges). Add a per-bin
+// model if DLMM curve / bid-ask shapes need to be exact.
+
+const YEAR = 31557600;
+
+/** [t, open, high, low, close, volumeUsd, quoteUsd] */
+export type Candle = [t: number, open: number, high: number, low: number, close: number, volumeUsd: number, quoteUsd: number];
+/** Pool liquidity: one figure, one per candle, or dated [t, L] samples. */
+export type PoolL = number | number[] | [t: number, L: number][];
+export interface Trade { side: number; y: number; p: number }
+export interface Bands { p5: number; p25: number; p50: number; p75: number; p95: number }
+interface PositionInput { candles: Candle[]; depositUsd: number; Pa: number; Pb: number; feeRate: number; lpShare?: number; poolL: PoolL }
+
+/** Token amounts held per unit of liquidity at price P. */
+export function unitAmounts(P: number, Pa: number, Pb: number) {
+  const sa = Math.sqrt(Pa);
+  const sb = Pb === Infinity ? Infinity : Math.sqrt(Pb);
+  const sp = Math.min(Math.max(Math.sqrt(P), sa), sb);
+  return { x: 1 / sp - (sb === Infinity ? 0 : 1 / sb), y: sp - sa };
+}
+
+/** Liquidity and entry amounts for a deposit worth `valueQuote` (in quote tokens) at P0. */
+export function positionFor(valueQuote: number, P0: number, Pa: number, Pb: number) {
+  if (!(P0 > 0) || !(Pa >= 0) || !(Pb > Pa)) throw new Error("Range must satisfy 0 <= lower < upper and price > 0.");
+  const u = unitAmounts(P0, Pa, Pb);
+  const L = valueQuote / (u.x * P0 + u.y);
+  return { L, x0: L * u.x, y0: L * u.y };
+}
+
+/** Position value in quote tokens at price P. */
+export function positionValue(L: number, P: number, Pa: number, Pb: number) {
+  const u = unitAmounts(P, Pa, Pb);
+  return L * (u.x * P + u.y);
+}
+
+/** Fraction of a candle's low-high span (in log price) that lies inside [Pa, Pb]. */
+export function inRangeShare(lo: number, hi: number, Pa: number, Pb: number) {
+  if (!(hi > lo)) return lo >= Pa && lo <= Pb ? 1 : 0;
+  const a = Math.max(lo, Pa), b = Math.min(hi, Pb);
+  return b > a ? Math.log(b / a) / Math.log(hi / lo) : 0;
+}
+
+/** Pool liquidity at candle i from a number, an array aligned with candles, or [[t, L]] samples. */
+export function poolLAt(poolL: PoolL, candles: Candle[], i: number): number {
+  if (typeof poolL === "number") return poolL;
+  if (typeof poolL[0] === "number") return (poolL as number[])[i];
+  // [[t, L]] samples: last sample at or before the candle, else the first one.
+  const samples = poolL as [number, number][], t = candles[i][0];
+  let v = samples[0][1];
+  for (const [ts, l] of samples) { if (ts > t) break; v = l; }
+  return v;
+}
+
+/**
+ * Replays a passive (never rebalanced) range position over candles.
+ * Fees per candle = pool volume x feeRate x lpShare x in-range share x L / (poolL + L),
+ * claimed in USD and not compounded.
+ */
+export function backtest({ candles, depositUsd, Pa, Pb, feeRate, lpShare = 1, poolL, entryIndex = 0 }: PositionInput & { entryIndex?: number }) {
+  if (!(depositUsd > 0)) throw new Error("Deposit must be greater than zero.");
+  if (!(feeRate >= 0 && feeRate < 1)) throw new Error("Fee rate must be between 0 and 1.");
+  const first = candles[entryIndex];
+  if (!first) throw new Error("No candle at the chosen start.");
+  const P0 = first[1], q0 = first[6];
+  const { L, x0, y0 } = positionFor(depositUsd / q0, P0, Pa, Pb);
+  const series: [t: number, positionUsd: number, hodlUsd: number, feesUsd: number, close: number][] = [];
+  let fees = 0, inRange = 0, peak = depositUsd, maxDrawdown = 0, n = 0;
+  for (let i = entryIndex; i < candles.length; i++) {
+    const [t, , h, l, c, vol, q] = candles[i];
+    const Lp = poolLAt(poolL, candles, i);
+    if (!(Lp > 0)) throw new Error("Pool liquidity must be greater than zero.");
+    const share = inRangeShare(l, h, Pa, Pb);
+    fees += vol * feeRate * lpShare * share * (L / (Lp + L));
+    inRange += share; n++;
+    const pos = positionValue(L, c, Pa, Pb) * q;
+    const hodl = (x0 * c + y0) * q;
+    const equity = pos + fees;
+    peak = Math.max(peak, equity);
+    maxDrawdown = Math.max(maxDrawdown, 1 - equity / peak);
+    series.push([t, pos, hodl, fees, c]);
+  }
+  const last = series[series.length - 1];
+  const seconds = Math.max(candles[candles.length - 1][0] - first[0], 1) + (candles[1] ? candles[1][0] - candles[0][0] : 0);
+  return {
+    L, x0, y0, P0, series,
+    feesUsd: fees,
+    positionUsd: last[1],
+    hodlUsd: last[2],
+    ilUsd: last[1] - last[2],
+    netVsHodlUsd: last[1] + fees - last[2],
+    netPnlUsd: last[1] + fees - depositUsd,
+    timeInRange: inRange / n,
+    feeApr: (fees / depositUsd) * (YEAR / seconds),
+    maxDrawdown,
+    days: seconds / 86400,
+  };
+}
+
+/**
+ * Effective pool liquidity implied by swaps: net quote flow into the curve divided by the
+ * change in sqrt price. Trades are chronological {side: +1 buy base / -1 sell base,
+ * y: quote amount, p: execution price}. Uses net (not gross) flow, so back-and-forth
+ * trading does not inflate the path length. Returns the median over windows.
+ */
+export function impliedLiquidity(trades: Trade[], { feeRate = 0, per = 300, minMove = 0.001 } = {}) {
+  const est: number[] = [];
+  for (let s = 0; s + per <= trades.length; s += per) {
+    const w = trades.slice(s, s + per);
+    // Execution price includes the fee; strip it to get a point on the curve.
+    const curve = (t: Trade) => Math.sqrt(t.side > 0 ? t.p * (1 - feeRate) : t.p / (1 - feeRate));
+    const flow = (t: Trade) => t.side * t.y * (t.side > 0 ? 1 - feeRate : 1);
+    // An execution price sits mid-way through its own trade, so the end trades count half.
+    let net = 0.5 * flow(w[0]) + 0.5 * flow(w[per - 1]);
+    for (let i = 1; i < per - 1; i++) net += flow(w[i]);
+    const d = curve(w[per - 1]) - curve(w[0]);
+    if (Math.abs(d) / curve(w[0]) < minMove / 2 || net / d <= 0) continue; // too little movement, or liquidity changed
+    est.push(net / d);
+  }
+  if (!est.length) return null;
+  est.sort((a, b) => a - b);
+  const q = (f: number) => est[Math.min(est.length - 1, Math.floor(f * est.length))];
+  return { L: q(0.5), low: q(0.25), high: q(0.75), windows: est.length };
+}
+
+/** Annualised volatility of close-to-close log returns. */
+export function realizedVol(candles: Candle[]): number | null {
+  const r: number[] = [];
+  for (let i = 1; i < candles.length; i++) if (candles[i][4] > 0 && candles[i - 1][4] > 0) r.push(Math.log(candles[i][4] / candles[i - 1][4]));
+  if (r.length < 2) return null;
+  const mean = r.reduce((a, b) => a + b, 0) / r.length;
+  const variance = r.reduce((a, b) => a + (b - mean) ** 2, 0) / (r.length - 1);
+  return Math.sqrt(variance * (YEAR / (candles[1][0] - candles[0][0])));
+}
+
+function normCdf(z: number) {
+  if (z === Infinity) return 1;
+  if (z === -Infinity) return 0;
+  // Abramowitz & Stegun 7.1.26, absolute error below 1.5e-7.
+  const t = 1 / (1 + 0.3275911 * Math.abs(z) / Math.SQRT2);
+  const erf = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-(z * z) / 2);
+  return z >= 0 ? 0.5 * (1 + erf) : 0.5 * (1 - erf);
+}
+
+/** P(Pa <= price <= Pb at time t) for driftless geometric Brownian motion. */
+export function gbmInRangeProb(P0: number, Pa: number, Pb: number, sigma: number, years: number) {
+  const s = sigma * Math.sqrt(years);
+  if (!(s > 0)) return P0 >= Pa && P0 <= Pb ? 1 : 0;
+  const d = (u: number) => (u === 0 ? -Infinity : u === Infinity ? Infinity : (Math.log(u / P0) + (s * s) / 2) / s);
+  return normCdf(d(Pb)) - normCdf(d(Pa));
+}
+
+/**
+ * Loss-versus-rebalancing as an annual rate on position value while in range:
+ * L sigma^2 sqrt(P) / 4 divided by position value. Equals sigma^2 / 8 for full range.
+ */
+export function lvrRate(P: number, Pa: number, Pb: number, sigma: number) {
+  if (P <= Pa || P >= Pb) return 0;
+  return (sigma * sigma * Math.sqrt(P)) / 4 / positionValue(1, P, Pa, Pb);
+}
+
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const pct = (sorted: number[], f: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor(f * sorted.length)))];
+
+/**
+ * Forward simulation by block bootstrap of the candle history: each simulated step reuses
+ * a historical candle's return, high/low shape and fee income per unit of liquidity together,
+ * in blocks, so volatility clustering and the volume-volatility link survive. The window's
+ * average drift is removed, so the result has no view on direction.
+ */
+export function forecast({ candles, depositUsd, Pa, Pb, feeRate, lpShare = 1, poolL, steps, paths = 400, block = 24, seed = 1, P0 }: PositionInput & { steps: number; paths?: number; block?: number; seed?: number; P0?: number }) {
+  const n = candles.length;
+  if (n < block + 2) throw new Error("Not enough history to simulate.");
+  const start = P0 ?? candles[n - 1][4];
+  const q = candles[n - 1][6];
+  const { L, x0, y0 } = positionFor(depositUsd / q, start, Pa, Pb);
+  // Each historical hour keeps the pool liquidity it had, so what is resampled is fee income per unit of liquidity.
+  const shares = candles.map((_, i) => L / (poolLAt(poolL, candles, i) + L));
+  const rand = mulberry32(seed);
+  // Direction-neutral: the window's average return is taken out, so paths carry its volatility, not its trend.
+  const undrift = Math.exp(-Math.log(candles[n - 1][4] / candles[0][4]) / (n - 1));
+  const marks = Math.min(steps, 48);
+  const fan: number[][] = Array.from({ length: marks }, () => []);
+  const out: Record<"netVsHodl" | "netPnl" | "fees" | "il" | "timeInRange" | "exit", number[]> = { netVsHodl: [], netPnl: [], fees: [], il: [], timeInRange: [], exit: [] };
+  let endIn = 0;
+  for (let p = 0; p < paths; p++) {
+    let S = start, fees = 0, tin = 0, exit: number | null = null, j = 1;
+    for (let s = 0; s < steps; s++) {
+      if (s % block === 0) j = 1 + Math.floor(rand() * (n - block - 1));
+      const k = j + (s % block), prev = candles[k - 1][4];
+      const [, , h, l, c, vol] = candles[k];
+      const hi = S * (h / prev), lo = S * (l / prev);
+      S *= (c / prev) * undrift;
+      const f = inRangeShare(lo, hi, Pa, Pb);
+      fees += vol * feeRate * lpShare * f * shares[k];
+      tin += f;
+      if (exit === null && (S < Pa || S > Pb)) exit = s + 1;
+      const m = Math.floor(((s + 1) * marks) / steps) - 1;
+      if (m >= 0 && Math.floor((s * marks) / steps) - 1 !== m) fan[m].push(S);
+    }
+    const pos = positionValue(L, S, Pa, Pb) * q, hodl = (x0 * S + y0) * q;
+    out.netVsHodl.push((pos + fees - hodl) / depositUsd);
+    out.netPnl.push((pos + fees - depositUsd) / depositUsd);
+    out.fees.push(fees / depositUsd);
+    out.il.push((pos - hodl) / depositUsd);
+    out.timeInRange.push(tin / steps);
+    if (exit !== null) out.exit.push(exit);
+    if (S >= Pa && S <= Pb) endIn++;
+  }
+  const bands = (a: number[]): Bands => { const s = [...a].sort((x, y) => x - y); return { p5: pct(s, 0.05), p25: pct(s, 0.25), p50: pct(s, 0.5), p75: pct(s, 0.75), p95: pct(s, 0.95) }; };
+  const stepSec = candles[1][0] - candles[0][0];
+  const sigma = realizedVol(candles) ?? 0;
+  const years = (steps * stepSec) / YEAR;
+  return {
+    paths, steps, stepSec, P0: start, sigma,
+    netVsHodl: bands(out.netVsHodl), netPnl: bands(out.netPnl), fees: bands(out.fees), il: bands(out.il),
+    timeInRange: bands(out.timeInRange),
+    pEndInRange: endIn / paths,
+    pExit: out.exit.length / paths,
+    medianExitStep: out.exit.length ? pct([...out.exit].sort((a, b) => a - b), 0.5) : null,
+    pLoseVsHodl: out.netVsHodl.filter((v) => v < 0).length / paths,
+    fan: fan.map((a, i) => ({ step: Math.round(((i + 1) * steps) / marks), ...bands(a) })),
+    gbmEndInRange: gbmInRangeProb(start, Pa, Pb, sigma, years),
+    lvrRate: lvrRate(start, Pa, Pb, sigma),
+  };
+}

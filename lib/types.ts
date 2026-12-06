@@ -1,0 +1,97 @@
+// Shapes that cross the wire between the server (lib/data.ts) and the browser (web/).
+import type { Candle } from "./engine.js";
+
+export interface Token { mint: string; symbol: string; name: string | null; decimals: number | null; coinId: string | null; image: string | null }
+export interface Flag { id: "history" | "new" | "tvl"; text: string }
+export type PoolKind = "clmm" | "dlmm" | "full" | "closed" | "unknown";
+
+/** What the pool's Solana account says. Fee fields are absent when they could not be read or verified. */
+export interface ChainInfo {
+  kind: PoolKind;
+  program?: string;
+  venue?: string | null;
+  note?: string | null;
+  feeRate?: number | null;
+  lpShare?: number | null;
+  /** false when the fee is assumed or taken from the venue's API instead of the chain. */
+  verified?: boolean;
+  tickSpacing?: number;
+  binStep?: number;
+  variableFeeRate?: number;
+  price?: number;
+  liquidity?: number;
+}
+
+/** A pool as CoinGecko describes it. Price, TVL and volume are 0 when CoinGecko has no figure. */
+export interface PoolMarket {
+  address: string;
+  name: string;
+  dex: { id: string; name: string };
+  base: Token;
+  quote: Token;
+  /** Quote tokens per base token. */
+  price: number;
+  baseUsd: number;
+  quoteUsd: number;
+  tvlUsd: number;
+  /** Keyed by window: m5, m15, m30, h1, h6, h24. */
+  volumeUsd: Record<string, number>;
+  change: { h1: number | null; h24: number | null };
+  tx24: number | null;
+  traders24: number | null;
+  createdAt: string | null;
+  fdvUsd: number | null;
+  lockedPct: number | null;
+  composition: { base: number; quote: number; baseUsd: number; quoteUsd: number } | null;
+  flow: Record<string, { buy: number; sell: number }> | null;
+  flags: Flag[];
+}
+export interface Pool extends PoolMarket { chain: ChainInfo; feeApr24h: number | null }
+
+export interface TokenHealth {
+  mint: string; symbol: string; name: string; coinId: string | null; image: string | null;
+  gtScore: number | null; verified: boolean | null; holders: number | null; top10Pct: number | null;
+  mintAuthority: string | null; freezeAuthority: string | null; devHoldingPct: number | null;
+  twitter: string | null; website: string | null;
+}
+/** The venue's own 24h figures, used to cross-check CoinGecko and the fee model. */
+export interface VenueStats {
+  source: string;
+  volume24h: number;
+  lpFees24h: number;
+  feeRate?: number;
+  lpShare?: number;
+  lifetimeLpTake?: number | null;
+  scheduleActive?: boolean;
+  range?: { min: number; max: number } | null;
+}
+export interface StockRef { id: string; symbol: string; name: string; type: string; issuer: string | null }
+export interface LiquidityEstimate { L: number; low: number; high: number; windows: number }
+export interface TapeTrade { t: number; side: number; usd: number; price: number; from: string; tx: string }
+
+export interface PoolDetail extends Pool {
+  tokens: TokenHealth[];
+  stock: StockRef | null;
+  stockSide: "base" | "quote" | null;
+  venue: (VenueStats & { modelLpFees24h: number | null }) | null;
+  /** Independent estimates of liquidity at the current price, in sqrt(base x quote) units. */
+  liquidity: { onchain: number | null; reserves: number | null; implied: LiquidityEstimate | null; depth: { upUsd: number; downUsd: number; liquidity: number } | null };
+  recent: { trades: number; seconds: number; volumeUsd: number; top5Share: number | null; top: { address: string; share: number }[]; tape: TapeTrade[] };
+}
+
+export interface CandlesResponse { step: number; candles: Candle[]; requestedFrom: number; firstTs: number | null }
+export interface LiquidityHistory { samples: [t: number, L: number][]; requested: number }
+export interface Perp { market: string; symbol: string; fundingPct: number | null; openInterestUsd: number; volumeUsd: number | null; basisPct?: number | null; index?: number; price?: number | null }
+export interface Peers { base: string; hedgeId: string | null; pools: Pool[]; perps: Perp[] }
+
+export interface StockPool extends Pool { stockToken: string; issuer: string | null; tokenUsd: number; premium: number | null }
+export interface StockAsset {
+  id: string; symbol: string; name: string; type: string; image: string | null;
+  priceUsd: number | null; volumeUsd: number | null; mcapUsd: number | null; change24h: number | null;
+  solana: { mint: string; symbol: string; name: string; issuer: string | null }[];
+  perp: Perp | null;
+  reference: number | null;
+  referenceSource: string;
+  pools: StockPool[];
+}
+export interface Status { plan: string; monthlyCredit: number; used: number; remaining: number; session: { calls: number; cacheHits: number } }

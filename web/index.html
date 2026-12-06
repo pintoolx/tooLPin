@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tooLPin: Solana liquidity pools for LPs</title>
+<meta name="description" content="Data, backtests and forecasts for liquidity providers on every Solana DEX, including tokenized stock pools. Powered by CoinGecko API.">
+<link rel="icon" href="favicon.ico" sizes="32x32" type="image/x-icon">
+<link rel="preload" href="assets/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+  <header class="header">
+    <a class="logo" href="#/" aria-label="tooLPin home">
+      <img src="assets/pintoolLogo.svg" alt="PinTool" width="190" height="40">
+    </a>
+    <nav class="segmented tabs" aria-label="Views">
+      <a href="#/" data-view="pools">Pools</a>
+      <a href="#/stocks" data-view="stocks">Tokenized stocks</a>
+    </nav>
+    <span id="usage" class="updated" role="status"></span>
+  </header>
+  <main id="app"><p class="muted">Loading…</p></main>
+  <footer class="footer">
+    <p class="copyright">Not financial advice. Backtests and forecasts are estimates and guarantee nothing.</p>
+    <div class="links">
+      <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Powered by CoinGecko API</a>
+      <span>Fee tiers and liquidity read from Solana</span>
+    </div>
+  </footer>
+</div>
+<script src="vendor/chart.umd.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

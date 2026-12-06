@@ -1,0 +1,141 @@
+// Router, the pool screener and the tokenized-stock view.
+import { renderPool } from "./pool.js";
+import type { Pool, Status, StockAsset } from "../lib/types.js";
+import { $, api, app, esc, feeCell, flags, message, MODEL, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
+
+function poolRow(p: Pool, extra = "") {
+  const turnover = p.tvlUsd > 0 ? p.volumeUsd.h24 / p.tvlUsd : null;
+  return `<tr data-pool="${esc(p.address)}" tabindex="0">
+    <td><a href="#/pool/${esc(p.address)}"><strong>${esc(p.name)}</strong></a> <span class="chip">${esc(p.chain.venue ?? p.dex.name)}</span> ${flags(p)}</td>
+    <td>${MODEL[p.chain.kind]}</td>
+    <td class="num">${feeCell(p.chain)}</td>
+    <td class="num">${usd(p.tvlUsd)}</td>
+    <td class="num">${usd(p.volumeUsd.h24)}</td>
+    <td class="num">${turnover !== null ? turnover.toFixed(2) + "x" : "n/a"}</td>
+    <td class="num">${pct(p.feeApr24h, 0)}</td>
+    ${extra || `<td class="num ${tone(p.change.h24)}">${ok(p.change.h24) ? signedPct(p.change.h24 / 100, 1) : "n/a"}</td>`}
+  </tr>`;
+}
+
+const POOL_HEAD = (last: string) => `<thead><tr><th>Pool</th><th>LP model</th><th class="num">Fee tier</th><th class="num">TVL</th><th class="num">24h volume</th><th class="num">Turnover</th><th class="num">Fee APR, 24h</th><th class="num">${last}</th></tr></thead>`;
+const APR_NOTE = `Fee APR is the pool-wide average over the last 24 hours: volume x fee tier x LP share / TVL, annualised. One day is not a forecast, and a concentrated position earns more or less than the average depending on its range. Fee tiers are read from each pool's Solana account, as CoinGecko does not carry them; an asterisk marks a tier that is assumed or not cross-checked.`;
+
+function openRows(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>("tr[data-pool]").forEach((tr) => {
+    const go = () => { location.hash = `#/pool/${tr.dataset.pool}`; };
+    tr.addEventListener("click", (e) => { if (!(e.target as Element).closest("a")) go(); });
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  });
+}
+
+const VENUES: [string, string][] = [["", "All venues"], ["orca", "Orca"], ["raydium-clmm", "Raydium CLMM"], ["raydium", "Raydium AMM / CPMM"], ["meteora", "Meteora DLMM"], ["meteora-damm-v2", "Meteora DAMM v2"], ["pumpswap", "PumpSwap"], ["byreal", "Byreal"], ["pancakeswap-v3-solana", "PancakeSwap v3"]];
+const state = { q: "", dexes: "", minTvl: "100000", minVol: "0", sort: "h24_volume_usd_desc", listed: true, page: 1 };
+
+async function renderPools() {
+  const opt = (list: [string, string][], cur: string) => list.map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`).join("");
+  app.innerHTML = `
+    <section class="page-head">
+      <span class="eyebrow">tooLPin</span>
+      <h1>Every Solana pool, <span>seen as an LP position.</span></h1>
+      <p>Screen pools across every Solana DEX CoinGecko tracks, then open one for its data, a range backtest and a forecast. Information only: nothing here trades.</p>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h2>Pools</h2><span class="muted">Market data by CoinGecko, refreshed every minute</span></div>
+      <form class="filters" id="filters">
+        <label class="field"><span class="eyebrow">Search</span><input name="q" type="search" value="${esc(state.q)}" placeholder="Token, pair or pool address" autocomplete="off"></label>
+        <label class="field"><span class="eyebrow">Venue</span><select name="dexes">${opt(VENUES, state.dexes)}</select></label>
+        <label class="field"><span class="eyebrow">Minimum TVL</span><select name="minTvl">${opt([["0", "Any"], ["10000", "$10K"], ["100000", "$100K"], ["1000000", "$1M"]], state.minTvl)}</select></label>
+        <label class="field"><span class="eyebrow">Minimum 24h volume</span><select name="minVol">${opt([["0", "Any"], ["100000", "$100K"], ["1000000", "$1M"], ["10000000", "$10M"]], state.minVol)}</select></label>
+        <label class="field"><span class="eyebrow">Sort by</span><select name="sort">${opt([["h24_volume_usd_desc", "24h volume"], ["reserve_in_usd_desc", "TVL"], ["h24_tx_count_desc", "24h transactions"], ["h6_trending", "Trending, 6h"], ["pool_created_at_desc", "Newest"]], state.sort)}</select></label>
+        <label class="field check"><input name="listed" type="checkbox"${state.listed ? " checked" : ""}> Tokens listed on CoinGecko only</label>
+      </form>
+      <p class="muted" id="pools-status" role="status">Loading pools…</p>
+      <div class="table-wrap"><table class="rows" id="pools-table" aria-label="Pools"></table></div>
+      <div class="pager"><button class="secondary" id="prev" type="button">Previous</button><span class="muted" id="page"></span><button class="secondary" id="next" type="button">Next</button></div>
+      <p class="muted">${APR_NOTE} Unlisted tokens are hidden by default because spoofed symbols and dead pools report inflated TVL.</p>
+    </section>`;
+  const form = $<HTMLFormElement>("filters"), table = $("pools-table"), status = $("pools-status");
+  let timer: ReturnType<typeof setTimeout> | undefined, seq = 0;
+  async function load() {
+    const mine = ++seq;
+    status.textContent = "Loading pools…";
+    const p = new URLSearchParams({ ...state, page: String(state.page), listed: state.listed ? "1" : "0" });
+    try {
+      const { pools } = await api<{ pools: Pool[] }>(`/api/pools?${p}`);
+      if (mine !== seq) return; // a newer request is on its way
+      table.innerHTML = POOL_HEAD("24h price") + `<tbody>${pools.map((x) => poolRow(x)).join("")}</tbody>`;
+      openRows(table);
+      status.textContent = pools.length ? (state.q ? `${pools.length} search results. Filters other than search are ignored while searching.` : "") : "No pools match these filters.";
+      $("page").textContent = state.q ? "" : `Page ${state.page}`;
+      $<HTMLButtonElement>("next").disabled = !!state.q || pools.length < 20;
+      $<HTMLButtonElement>("prev").disabled = !!state.q || state.page <= 1;
+    } catch (e) { if (mine === seq) status.textContent = `Could not load pools: ${message(e)}`; }
+  }
+  form.addEventListener("input", () => {
+    const f = new FormData(form), text = (name: string) => String(f.get(name) ?? "");
+    Object.assign(state, { q: text("q").trim(), dexes: text("dexes"), minTvl: text("minTvl"), minVol: text("minVol"), sort: text("sort"), listed: f.has("listed"), page: 1 });
+    clearTimeout(timer); timer = setTimeout(load, 300);
+  });
+  form.addEventListener("submit", (e) => e.preventDefault());
+  $("prev").onclick = () => { state.page--; load(); };
+  $("next").onclick = () => { state.page++; load(); };
+  load();
+}
+
+async function renderStocks() {
+  const s = usSession();
+  app.innerHTML = `
+    <section class="page-head">
+      <span class="eyebrow">Tokenized stocks</span>
+      <h1>Stocks on Solana, <span>from the LP's side.</span></h1>
+      <p>Pools of tokenized stocks, ETFs and commodities that accept public liquidity, each priced against a reference. The stock market closes; these pools do not, and that gap is the LP's risk.</p>
+    </section>
+    <section class="summary" id="stock-summary"></section>
+    <p class="muted" id="stocks-status" role="status">Loading tokenized assets… the first load reads about 60 assets and takes a few seconds.</p>
+    <div class="view" id="stock-list"></div>
+    <section class="panel">
+      <h2>How to read this</h2>
+      <p class="muted">Premium is the token's price in the Solana pool against the reference. The reference is the index price of the deepest perpetual CoinGecko lists for the asset, and CoinGecko's aggregate tokenized price when there is no perpetual. Neither is the exchange's official close. Outside US market hours the reference itself can drift, so read weekend premiums as "how far the pool has moved since the close", not as free money. Funding is the perpetual's current rate: the running cost or income of hedging the stock side with a short. ${APR_NOTE}</p>
+    </section>`;
+  const status = $("stocks-status");
+  try {
+    const { assets } = await api<{ assets: StockAsset[] }>("/api/stocks");
+    const pools = assets.flatMap((a) => a.pools), open = pools.filter((p) => p.chain.kind !== "closed");
+    const stat = (label: string, value: string | number, sub = "", cls = "") => `<div class="stat ${cls}"><span class="eyebrow">${label}</span><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
+    $("stock-summary").innerHTML =
+      stat("US market", s.open ? "Open" : "Closed", s.label, s.open ? "" : "accent") +
+      stat("Assets with Solana pools", assets.length, "stocks, ETFs, commodities") +
+      stat("Pools open to LPs", open.length, `of ${pools.length} shown`) +
+      stat("TVL in those pools", usd(open.reduce((t, p) => t + (p.tvlUsd || 0), 0))) +
+      stat("24h volume", usd(open.reduce((t, p) => t + (p.volumeUsd.h24 || 0), 0)));
+    const lpable = (a: StockAsset) => a.pools.filter((p) => p.chain.kind !== "closed");
+    $("stock-list").innerHTML = assets.map((a, i) => `
+      <details class="panel"${i < 3 ? " open" : ""}>
+        <summary class="asset-head">
+          <h2>${esc(a.symbol)} <span>${esc(a.name)} · ${esc(a.type)} · ${lpable(a).length} pools open to LPs, ${usd(lpable(a).reduce((t, p) => t + (p.tvlUsd || 0), 0))} TVL</span></h2>
+          <div class="asset-facts">
+            <span>Reference <strong>${usd(a.reference)}</strong> (${esc(a.referenceSource)})</span>
+            ${a.perp ? `<span>Funding <strong class="${tone(a.perp.fundingPct)}">${ok(a.perp.fundingPct) ? a.perp.fundingPct.toFixed(4) + "%" : "n/a"}</strong></span><span>Perp open interest <strong>${usd(a.perp.openInterestUsd)}</strong></span>` : "<span>No perpetual listed: no hedge reference</span>"}
+            <span>Tokenized 24h volume <strong>${usd(a.volumeUsd)}</strong></span>
+          </div>
+        </summary>
+        <div class="table-wrap"><table class="rows">${POOL_HEAD("Premium")}<tbody>${a.pools.map((p) => poolRow(p, `<td class="num ${tone(p.premium)}">${signedPct(p.premium)}</td>`)).join("")}</tbody></table></div>
+      </details>`).join("");
+    openRows($("stock-list"));
+    status.textContent = s.open ? "" : "The US market is closed: premiums below include whatever has happened since the last close.";
+  } catch (e) { status.textContent = `Could not load tokenized assets: ${message(e)}`; }
+}
+
+function route() {
+  const [, view, arg] = location.hash.split("/");
+  document.querySelectorAll(".tabs a").forEach((a) => a.toggleAttribute("aria-current", false));
+  const tab = document.querySelector(`.tabs a[data-view="${view === "stocks" ? "stocks" : view === "pool" ? "" : "pools"}"]`);
+  if (tab) tab.setAttribute("aria-current", "page");
+  window.scrollTo(0, 0);
+  if (view === "pool" && arg) renderPool(arg);
+  else if (view === "stocks") renderStocks();
+  else renderPools();
+}
+window.addEventListener("hashchange", route);
+route();
+api<Status>("/api/status").then((s) => { $("usage").textContent = `CoinGecko credits used: ${s.used.toLocaleString("en-US")} of ${s.monthlyCredit.toLocaleString("en-US")}`; }).catch(() => {});

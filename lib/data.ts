@@ -1,0 +1,329 @@
+// Everything the UI asks for, assembled from CoinGecko plus on-chain pool accounts.
+// CoinGecko responses are untyped JSON:API documents; they become typed shapes (lib/types.ts) here.
+import { cg, HttpError, usage } from "./cg.js";
+import { chainInfo } from "./chain.js";
+import { impliedLiquidity, type Candle, type Trade } from "./engine.js";
+import type { CandlesResponse, ChainInfo, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, Status, StockAsset, StockPool, StockRef, Token, TokenHealth } from "./types.js";
+import { venueStats } from "./venue.js";
+
+const NET = "/onchain/networks/solana";
+const DAY = 86400;
+const num = (v: unknown): number | null => (v == null || v === "" ? null : Number(v));
+const num0 = (v: unknown): number => num(v) ?? 0;
+export const isAddress = (s: unknown): s is string => typeof s === "string" && /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(s);
+
+// CoinGecko DEX id -> /exchanges id, where the two differ or exist.
+const EXCHANGE: Record<string, string> = { orca: "orca", "raydium-clmm": "raydium-clmm", raydium: "raydium2", meteora: "meteora", "meteora-damm-v2": "meteora-damm-v2", pumpswap: "pumpswap" };
+
+type Included = Map<string, any>;
+const index = (json: any): Included => new Map((json.included ?? []).map((i: any) => [i.id, i]));
+
+function token(included: Included, rel: any): Token {
+  const a = included.get(rel?.data?.id)?.attributes;
+  const mint: string = rel?.data?.id?.replace(/^solana_/, "") ?? "";
+  return { mint, symbol: a?.symbol ?? mint.slice(0, 4), name: a?.name ?? null, decimals: a?.decimals ?? null, coinId: a?.coingecko_coin_id ?? null, image: a?.image_url ?? null };
+}
+
+function mapPool(item: any, included: Included): PoolMarket {
+  const a = item.attributes, r = item.relationships;
+  const dexId: string = r.dex?.data?.id;
+  const tvl = num0(a.reserve_in_usd), vol = num0(a.volume_usd?.h24);
+  const created: string | null = a.pool_created_at ?? null;
+  const flags: Flag[] = [];
+  // CoinGecko re-indexed the busiest Solana pools on 2026-05-01: their creation date and history start there.
+  if (/^2026-05-01T00:0/.test(created ?? "")) flags.push({ id: "history", text: "CoinGecko history for this pool starts on 2026-04-30; the creation date shown is a placeholder." });
+  else if (created && Date.now() - Date.parse(created) < 3 * DAY * 1000) flags.push({ id: "new", text: "Pool is under 72 hours old: every statistic rests on very little history." });
+  if (tvl > 1e6 && vol / tvl < 1e-4) flags.push({ id: "tvl", text: "TVL looks unreliable: almost no volume against a large reported reserve. Dead and spoofed pools show inflated TVL." });
+  const h24 = a.transactions?.h24;
+  return {
+    address: a.address, name: a.name,
+    dex: { id: dexId, name: included.get(dexId)?.attributes?.name ?? dexId },
+    base: token(included, r.base_token), quote: token(included, r.quote_token),
+    price: num0(a.base_token_price_quote_token), baseUsd: num0(a.base_token_price_usd), quoteUsd: num0(a.quote_token_price_usd),
+    tvlUsd: tvl, volumeUsd: Object.fromEntries(Object.entries(a.volume_usd ?? {}).map(([k, v]) => [k, num0(v)])),
+    change: { h1: num(a.price_change_percentage?.h1), h24: num(a.price_change_percentage?.h24) },
+    tx24: h24 ? h24.buys + h24.sells : null,
+    traders24: h24 ? (h24.buyers ?? 0) + (h24.sellers ?? 0) : null,
+    createdAt: created, fdvUsd: num(a.fdv_usd), lockedPct: num(a.locked_liquidity_percentage),
+    composition: a.base_token_balance == null ? null : { base: num0(a.base_token_balance), quote: num0(a.quote_token_balance), baseUsd: num0(a.base_token_liquidity_usd), quoteUsd: num0(a.quote_token_liquidity_usd) },
+    flow: a.buy_volume_usd ? Object.fromEntries(Object.keys(a.buy_volume_usd).map((k) => [k, { buy: num0(a.buy_volume_usd[k]), sell: num0(a.sell_volume_usd[k]) }])) : null,
+    flags,
+  };
+}
+
+/** Pool-average fee APR over the last 24 hours; null without a fee tier or a trusted TVL. */
+const feeApr = (p: PoolMarket, c: ChainInfo): number | null => (c.feeRate != null && p.tvlUsd > 0 && !p.flags.some((f) => f.id === "tvl")
+  ? ((p.volumeUsd.h24 ?? 0) * c.feeRate * (c.lpShare ?? 1)) / p.tvlUsd * 365 : null);
+
+/** Adds fee tier, LP share, pool model and a pool-average fee APR from on-chain accounts. */
+async function withChain<T extends PoolMarket>(pools: T[]): Promise<(T & Pool)[]> {
+  let info: (ChainInfo | null)[];
+  try { info = await chainInfo(pools); } catch (e) { info = pools.map(() => ({ kind: "unknown", note: `Solana RPC unavailable (${(e as Error).message}); fee tier not loaded.` })); }
+  return pools.map((p, i) => {
+    const c: ChainInfo = info[i] ?? { kind: "unknown", note: "Pool account not found on chain." };
+    return { ...p, chain: c, feeApr24h: feeApr(p, c) };
+  });
+}
+
+const SORTS = new Set(["h24_volume_usd_desc", "reserve_in_usd_desc", "h24_tx_count_desc", "pool_created_at_desc", "h6_trending", "h24_trending", "h24_price_change_percentage_desc", "h24_price_change_percentage_asc"]);
+
+/** Pool screener across every Solana DEX CoinGecko tracks; `q.q` switches to search. */
+export async function screener(q: Record<string, string | undefined>): Promise<{ pools: Pool[] }> {
+  let json;
+  if (q.q) {
+    json = await cg(`/onchain/search/pools?query=${encodeURIComponent(q.q.slice(0, 80))}&network=solana&include=base_token,quote_token,dex`, 120);
+  } else {
+    const p = new URLSearchParams({ networks: "solana", include: "base_token,quote_token,dex", sort: SORTS.has(q.sort ?? "") ? q.sort! : "h24_volume_usd_desc", page: String(Math.min(Math.max(parseInt(q.page ?? "") || 1, 1), 50)) });
+    if (/^[a-z0-9-]+(,[a-z0-9-]+)*$/.test(q.dexes ?? "")) p.set("dexes", q.dexes!);
+    for (const [from, to] of [["minTvl", "reserve_in_usd_min"], ["minVol", "h24_volume_usd_min"], ["minAgeH", "pool_created_hour_min"], ["maxAgeH", "pool_created_hour_max"]]) {
+      if (Number(q[from]) > 0) p.set(to, String(Number(q[from])));
+    }
+    // Spoofed-symbol pools pass every numeric filter; requiring a CoinGecko listing removes them.
+    if (q.listed !== "0") p.set("checks", "on_coingecko");
+    if (q.stocks === "1") p.set("quote_token_preset", "rwa_stock");
+    json = await cg(`/onchain/pools/megafilter?${p}`, 60);
+  }
+  const included = index(json);
+  return { pools: await withChain((json.data ?? []).map((d: any) => mapPool(d, included))) };
+}
+
+function tokenHealth(item: any): TokenHealth {
+  const a = item.attributes;
+  return {
+    mint: a.address, symbol: a.symbol, name: a.name, coinId: a.coingecko_coin_id ?? null, image: a.image_url ?? null,
+    gtScore: a.gt_score ?? null, verified: a.gt_verified ?? null,
+    holders: a.holders?.count ?? null, top10Pct: num(a.holders?.distribution_percentage?.top_10),
+    mintAuthority: a.mint_authority ?? null, freezeAuthority: a.freeze_authority ?? null,
+    devHoldingPct: num(a.developer_holding_percentage), twitter: a.twitter_handle ?? null, website: a.websites?.[0] ?? null,
+  };
+}
+
+interface PoolTrade extends Trade { t: number; usd: number; from: string; tx: string }
+
+/** Chronological trades; side is +1 when quote flows in (base bought). */
+function toTrades(list: any[], quoteMint: string): PoolTrade[] {
+  return list.map((t) => {
+    const a = t.attributes, buy = a.from_token_address === quoteMint;
+    const y = Number(buy ? a.from_token_amount : a.to_token_amount), x = Number(buy ? a.to_token_amount : a.from_token_amount);
+    return { t: Date.parse(a.block_timestamp) / 1000, side: buy ? 1 : -1, y, p: y / x, usd: Number(a.volume_in_usd), from: a.tx_from_address as string, tx: a.tx_hash as string };
+  }).filter((t) => t.p > 0 && Number.isFinite(t.p)).reverse();
+}
+
+async function tradePages(first: string, pages: number, firstTtl: number): Promise<any[]> {
+  const out: any[] = [];
+  let path = first, ttl = firstTtl;
+  for (let i = 0; i < pages; i++) {
+    const json = await cg(path, ttl);
+    out.push(...(json.data ?? []));
+    const cursor = json.meta?.next_cursor;
+    if (!cursor || !json.data?.length) break;
+    path = first + `&cursor=${encodeURIComponent(cursor)}`;
+    ttl = Infinity; // a cursor names a fixed page
+  }
+  return out;
+}
+
+const implied = (trades: Trade[], feeRate: number) => impliedLiquidity(trades, { feeRate, per: trades.length >= 900 ? 300 : 150, minMove: Math.max(0.0005, 4 * feeRate) });
+
+async function depth(pool: PoolMarket): Promise<PoolDetail["liquidity"]["depth"]> {
+  const ex = EXCHANGE[pool.dex.id];
+  if (!ex || !pool.base.coinId || !(pool.price > 0) || !(pool.quoteUsd > 0)) return null;
+  const json = await cg(`/exchanges/${ex}/tickers?coin_ids=${pool.base.coinId}&depth=true&dex_pair_format=contract_address&order=volume_desc`, 300);
+  const pair = new Set([pool.base.mint.toUpperCase(), pool.quote.mint.toUpperCase()]);
+  // Tickers are per pool but carry no pool address: match the pair, then the closest 24h volume.
+  const match = (json.tickers ?? []).filter((t: any) => pair.has(t.base) && pair.has(t.target) && t.cost_to_move_up_usd > 0)
+    .map((t: any) => ({ t, miss: Math.abs(t.converted_volume.usd / pool.volumeUsd.h24 - 1) })).sort((a: any, b: any) => a.miss - b.miss)[0];
+  if (!match || match.miss > 0.15) return null;
+  const usd = (match.t.cost_to_move_up_usd + match.t.cost_to_move_down_usd) / 2;
+  // Quote needed to move price 2% on a constant-liquidity curve: L * sqrt(P) * (sqrt(1.02) - 1).
+  return { upUsd: match.t.cost_to_move_up_usd, downUsd: match.t.cost_to_move_down_usd, liquidity: usd / pool.quoteUsd / (Math.sqrt(pool.price) * (Math.sqrt(1.02) - 1)) };
+}
+
+/** Pool page: market data, on-chain fee tier, liquidity estimates, token health, recent flow. */
+export async function pool(address: string): Promise<PoolDetail> {
+  const json = await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex&include_volume_breakdown=true&include_composition=true`, 30);
+  const [p] = await withChain([mapPool(json.data, index(json))]);
+  const [info, recent, stockMints, depthNow, venue] = await Promise.all([
+    cg(`${NET}/pools/${address}/info`, 3600).catch(() => ({ data: [] })),
+    tradePages(`${NET}/pools/${address}/trades?per_page=300`, 3, 60).catch(() => []),
+    rwaMints().catch(() => new Map<string, StockRef>()),
+    depth(p).catch(() => null),
+    venueStats(address, p.chain),
+  ]);
+  // Where the fee is not readable from the pool account (a DAMM v2 fee schedule, DLMM Pro), take the venue's current figure.
+  if (p.chain.feeRate == null && p.chain.kind !== "closed" && venue?.feeRate) {
+    p.chain = { ...p.chain, feeRate: venue.feeRate, lpShare: p.chain.lpShare ?? venue.lpShare ?? 1, verified: false, note: `Fee tier taken from ${venue.source}, not from the chain${venue.scheduleActive ? "; this pool's fee schedule is still decaying, so it will fall further" : ""}.` };
+    p.feeApr24h = feeApr(p, p.chain);
+  }
+  const trades = toTrades(recent, p.quote.mint);
+  const feeRate = p.chain.feeRate ?? 0;
+  const c = p.composition;
+  const byAddress = new Map<string, number>();
+  for (const t of trades) byAddress.set(t.from, (byAddress.get(t.from) ?? 0) + t.usd);
+  const total = trades.reduce((s, t) => s + t.usd, 0);
+  const top = [...byAddress.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return {
+    ...p,
+    tokens: (info.data ?? []).map(tokenHealth),
+    stock: stockMints.get(p.base.mint) ?? stockMints.get(p.quote.mint) ?? null,
+    stockSide: stockMints.has(p.base.mint) ? "base" : stockMints.has(p.quote.mint) ? "quote" : null,
+    // Model check: what the venue itself reports for the same 24 hours.
+    venue: venue && { ...venue, modelLpFees24h: p.chain.feeRate != null ? p.volumeUsd.h24 * p.chain.feeRate * (p.chain.lpShare ?? 1) : null },
+    liquidity: {
+      onchain: p.chain.liquidity ?? null,
+      // Constant-product pools: L = sqrt(x * y), exact from CoinGecko's pool composition.
+      // Not valid when the venue confines the pool to a price range (some DAMM v2 pools).
+      reserves: p.chain.kind === "full" && !venue?.range && c && c.base > 0 && c.quote > 0 ? Math.sqrt(c.base * c.quote) : null,
+      implied: trades.length >= 150 ? implied(trades, feeRate) : null,
+      depth: depthNow,
+    },
+    recent: {
+      trades: trades.length, seconds: trades.length ? trades.at(-1)!.t - trades[0].t : 0, volumeUsd: total,
+      top5Share: total > 0 ? top.reduce((s, [, v]) => s + v, 0) / total : null,
+      top: top.map(([address, usd]) => ({ address, share: usd / total })),
+      tape: trades.slice(-40).reverse().map(({ t, side, usd, p: price, from, tx }) => ({ t, side, usd, price, from, tx })),
+    },
+  };
+}
+
+/** [candle seconds, most days served] per supported timeframe. */
+const TIMEFRAMES: Record<string, [number, number]> = { "minute:1": [60, 14], "minute:5": [300, 60], "minute:15": [900, 180], "hour:1": [3600, 730], "hour:4": [14400, 1500], "day:1": [DAY, 2500] };
+
+/**
+ * Candles, oldest first, with gaps filled.
+ * Requests are aligned to a fixed grid so closed chunks are fetched once and cached for good.
+ */
+export async function candles(address: string, tf = "hour", agg = "1", days: string | number = 30): Promise<CandlesResponse> {
+  const spec = TIMEFRAMES[`${tf}:${agg}`];
+  if (!spec) throw new HttpError(400, `Unsupported timeframe ${tf}:${agg}.`);
+  const [step, maxDays] = spec;
+  const span = Math.min(Math.max(Number(days) || 30, 1), maxDays);
+  const now = Math.floor(Date.now() / 1000), from = now - span * DAY;
+  const perChunk = Math.min(1000, Math.floor((180 * DAY) / step)); // 1000 candles and 6 months are both hard API caps
+  const chunk = perChunk * step;
+  const rows = new Map<number, Candle>();
+  for (let end = (Math.floor(now / chunk) + 1) * chunk; end > from; end -= chunk) {
+    const ttl = end <= now - step ? Infinity : 60;
+    // before_timestamp is inclusive, so ask for one step earlier than the chunk's end.
+    const path = (currency: string) => `${NET}/pools/${address}/ohlcv/${tf}?aggregate=${agg}&limit=${perChunk}&before_timestamp=${end - step}&currency=${currency}&include_empty_intervals=true`;
+    const [tok, usd] = await Promise.all([cg(path("token"), ttl), cg(path("usd"), ttl)]);
+    const usdByT = new Map<number, number[]>(usd.data.attributes.ohlcv_list.map((c: number[]) => [c[0], c]));
+    const list: number[][] = tok.data.attributes.ohlcv_list;
+    if (!list.length) break; // before the pool's first tracked trade
+    for (const [t, o, h, l, c] of list) {
+      const u = usdByT.get(t);
+      if (u && c > 0 && t >= from && t <= now) rows.set(t, [t, o, h, l, c, u[5], u[4] / c]);
+    }
+  }
+  const out = [...rows.values()].sort((a, b) => a[0] - b[0]);
+  return { step, candles: out, requestedFrom: from, firstTs: out[0]?.[0] ?? null };
+}
+
+/** Pool liquidity implied by trades at up to 30 evenly spaced moments in the past `days`. */
+export async function liquidityHistory(address: string, days: string | number = 30, feeRate: string | number = 0): Promise<LiquidityHistory> {
+  const json = await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300);
+  const quoteMint: string = json.data.relationships.quote_token.data.id.replace(/^solana_/, "");
+  const span = Math.min(Math.max(Number(days) || 30, 1), 180);
+  const every = Math.ceil(span / 30) * DAY;
+  const today = Math.floor(Date.now() / 1000 / DAY) * DAY;
+  const iso = (t: number) => new Date(t * 1000).toISOString().slice(0, 16);
+  const stamps: number[] = [];
+  for (let t = today - span * DAY; t < today; t += every) stamps.push(t);
+  const samples = await Promise.all(stamps.map(async (t): Promise<[number, number] | null> => {
+    // The last 900 trades before noon UTC of the sample day.
+    const raw = await tradePages(`${NET}/pools/${address}/trades/range?from=${iso(t - DAY / 2)}&to=${iso(t + DAY / 2)}&per_page=300`, 3, Infinity).catch(() => []);
+    const trades = toTrades(raw, quoteMint);
+    const est = trades.length >= 150 ? implied(trades, Number(feeRate) || 0) : null;
+    return est ? [t, est.L] : null;
+  }));
+  return { samples: samples.filter((s) => s !== null), requested: stamps.length };
+}
+
+// Wrapped and bridged tokens are hedged with perpetuals on the asset they track. Add ids as they come up.
+const UNDERLYING: Record<string, string> = { "wrapped-solana": "solana", "ethereum-wormhole": "ethereum", weth: "ethereum", "coinbase-wrapped-btc": "bitcoin", "wrapped-btc-wormhole": "bitcoin", "wrapped-bitcoin": "bitcoin", "omnibridge-bridged-zcash-solana": "zcash" };
+
+const perpOf = (d: any): Perp => ({ market: d.market, symbol: d.symbol, index: d.index, price: num(d.price), fundingPct: d.funding_rate ?? null, openInterestUsd: d.open_interest, volumeUsd: num(d.volume_24h), basisPct: d.basis ?? null });
+
+/** Where else this pair can be LPed, and the perpetuals an LP could hedge the base token with. */
+export async function peers(address: string): Promise<Peers> {
+  const json = await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300);
+  const p = mapPool(json.data, index(json));
+  const hedgeId = p.base.coinId ? UNDERLYING[p.base.coinId] ?? p.base.coinId : null;
+  const [perps, ...pages] = await Promise.all([
+    hedgeId ? cg(`/derivatives?coin_ids=${hedgeId}&contract_type=perpetual&order=open_interest_desc&per_page=100`, 300).catch(() => []) : [],
+    // ponytail: the base token's 60 busiest pools; a hub token like SOL has more, so thin venues for a pair can be missed.
+    ...[1, 2, 3].map((n) => cg(`${NET}/tokens/${p.base.mint}/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc&page=${n}`, 300).catch(() => ({ data: [] }))),
+  ]);
+  const pair = new Set([p.base.mint, p.quote.mint]);
+  const same = pages.flatMap((list) => { const included = index(list); return (list.data ?? []).map((d: any) => mapPool(d, included)); })
+    .filter((x: PoolMarket) => pair.has(x.base.mint) && pair.has(x.quote.mint) && x.tvlUsd >= 10000);
+  return {
+    base: p.base.symbol, hedgeId,
+    pools: await withChain(same),
+    perps: (perps as any[]).filter((d) => d.open_interest > 0 && d.funding_rate != null).slice(0, 5).map(perpOf),
+  };
+}
+
+type RwaAsset = Omit<StockAsset, "perp" | "reference" | "referenceSource" | "pools">;
+
+let rwaMemo: { at: number; map: Map<string, StockRef> } | null = null;
+/** Solana mint -> tokenized stock / ETF / commodity it represents (refreshed daily). */
+export async function rwaMints(): Promise<Map<string, StockRef>> {
+  if (rwaMemo && Date.now() - rwaMemo.at < DAY * 1000) return rwaMemo.map;
+  const map = new Map<string, StockRef>();
+  for (const a of await rwaAssets()) for (const tk of a.solana) map.set(tk.mint, { id: a.id, symbol: a.symbol, name: a.name, type: a.type, issuer: tk.issuer });
+  rwaMemo = { at: Date.now(), map };
+  return map;
+}
+
+async function rwaAssets(): Promise<RwaAsset[]> {
+  const lists = await Promise.all(([["stock", 40], ["etf", 10], ["commodity", 5]] as const).map(([type, n]) => cg(`/rwas/markets?asset_type=${type}&per_page=${n}&order=volume_desc`, 600)));
+  const markets: any[] = lists.flat();
+  const details = await Promise.all(markets.map((m) => cg(`/rwas/${m.id}?tokens=true`, DAY).catch(() => null)));
+  return markets.map((m, i) => ({
+    id: m.id, symbol: m.symbol.toUpperCase(), name: m.name, type: m.asset_type, image: m.image ?? null,
+    priceUsd: m.tokenized_market_data?.current_price ?? null, volumeUsd: m.tokenized_market_data?.total_volume ?? null,
+    mcapUsd: m.tokenized_market_data?.market_cap ?? null, change24h: m.tokenized_market_data?.price_change_percentage_24h ?? null,
+    solana: (details[i]?.tokens ?? []).filter((t: any) => t.platforms?.solana).map((t: any) => ({ mint: t.platforms.solana, symbol: t.symbol.toUpperCase(), name: t.name, issuer: t.issuer_details?.name ?? null })),
+  }));
+}
+
+/** Tokenized stocks, ETFs and commodities with LP-able Solana pools, priced against their perp index. */
+export async function stocks(): Promise<{ assets: StockAsset[] }> {
+  const assets = (await rwaAssets()).filter((a) => a.solana.length);
+  const ids = assets.map((a) => a.id);
+  const perps = new Map<string, Perp>();
+  for (let i = 0; i < ids.length; i += 25) {
+    const list: any[] = await cg(`/derivatives?rwa_ids=${ids.slice(i, i + 25).join(",")}&per_page=250&order=open_interest_desc`, 300).catch(() => []);
+    // Keep the deepest perp per asset: its index price is the reference, its funding the hedge cost.
+    for (const d of list) if (d.contract_type === "perpetual" && d.index > 0 && !perps.has(d.rwa_id)) perps.set(d.rwa_id, perpOf(d));
+  }
+  const out = await Promise.all(assets.map(async (a) => {
+    const perp = perps.get(a.id) ?? null;
+    const reference = perp?.index ?? a.priceUsd;
+    const seen = new Set<string>();
+    const pools = (await Promise.all(a.solana.map(async (tk) => {
+      const json = await cg(`${NET}/tokens/${tk.mint}/pools?include=base_token,quote_token,dex&sort=h24_volume_usd_desc`, 300).catch(() => ({ data: [] }));
+      const included = index(json);
+      return (json.data ?? []).map((d: any) => {
+        const p = mapPool(d, included);
+        const tokenUsd = p.base.mint === tk.mint ? p.baseUsd : p.quoteUsd;
+        return { ...p, stockToken: tk.symbol, issuer: tk.issuer, tokenUsd, premium: reference && reference > 0 && tokenUsd > 0 ? tokenUsd / reference - 1 : null };
+      }) as (PoolMarket & Omit<StockPool, keyof Pool>)[];
+    }))).flat().filter((p) => p.tvlUsd >= 10000 && !seen.has(p.address) && seen.add(p.address))
+      .sort((x, y) => y.volumeUsd.h24 - x.volumeUsd.h24).slice(0, 8);
+    return { ...a, perp, reference, referenceSource: perp ? `${perp.market} ${perp.symbol} index` : "CoinGecko tokenized price", pools };
+  }));
+  // One on-chain lookup for every pool: public RPC endpoints reject bursts of parallel calls.
+  const enriched = await withChain(out.flatMap((a) => a.pools));
+  let at = 0;
+  const done: StockAsset[] = out.map((a) => ({ ...a, pools: a.pools.map(() => enriched[at++]) }));
+  const volume = (a: StockAsset) => a.pools.reduce((s, p) => s + p.volumeUsd.h24, 0);
+  return { assets: done.filter((a) => a.pools.length).sort((x, y) => volume(y) - volume(x)) };
+}
+
+/** API key usage, for the status line. */
+export async function status(): Promise<Status> {
+  const k = await cg("/key", 60);
+  return { plan: k.plan, monthlyCredit: k.monthly_call_credit, used: k.current_total_monthly_calls, remaining: k.current_remaining_monthly_calls, session: usage };
+}

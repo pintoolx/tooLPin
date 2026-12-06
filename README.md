@@ -1,0 +1,189 @@
+# tooLPin
+
+An information platform for liquidity providers on Solana. It screens pools on every Solana DEX
+CoinGecko tracks, shows each pool the way an LP needs to see it, backtests a range position over
+real candles, and forecasts the next days. It covers tokenized stock pools as a first-class case.
+
+It is information only. Nothing here signs a transaction or moves funds.
+
+- Live app: _to be added before submission_
+- Demo video: _to be added before submission_
+
+Built for the Superteam Earn track "Long Tail: Trading & Financial Markets with CoinGecko Data".
+
+## What it does
+
+**Pool screener.** Pools across all Solana DEXes, filtered by venue, TVL and volume, or searched by
+token, pair or address. Each row shows what CoinGecko does not carry: the LP model of the pool
+(concentrated with ticks, concentrated with bins, full range, or not open to LPs at all), its fee
+tier and the share of fees that reaches LPs, read from the pool's account on Solana.
+
+**Pool page.** Price and volume, buy and sell flow, how concentrated recent flow is among a few
+signers, token health (holders, top-10 share, mint and freeze authority), and pool depth from
+independent sources. A cross-check table puts CoinGecko's volume and our modelled LP fees next to
+the venue's own figures. Two more panels answer what an LP asks next: where else the same pair can
+be LPed (fee tier, TVL, volume and fee APR on every venue), and which perpetuals could hedge the
+position, with their funding rates.
+
+**Backtest.** A passive range position replayed over CoinGecko candles: fees, impermanent loss, net
+result against simply holding, time in range, drawdown. Every assumption is printed under the
+result, with a sensitivity line for the least certain input (pool liquidity).
+
+**Forecast.** 500 simulated paths built from the pool's own last 90 days: probability of staying in
+range, when the range is likely to be left, the spread of outcomes against holding, and the fee
+APR needed to break even against arbitrage losses.
+
+**Tokenized stocks.** Stocks, ETFs and commodities with LP-able Solana pools, each priced against a
+perpetual's index: premium per pool, hedge funding, and how the pool behaves while the stock market
+is shut (volume and volatility by session, and the size of weekend gaps).
+
+![Pool screener](docs/screenshots/1-screener.png)
+![Backtest with its assumptions](docs/screenshots/2-backtest.png)
+![Forecast](docs/screenshots/3-forecast.png)
+![Tokenized stocks](docs/screenshots/4-tokenized-stocks.png)
+
+## Setup
+
+Requires Node.js 22 or later. The code is TypeScript; the only packages are the compiler and
+Node's type definitions, and nothing is bundled or shipped to the browser beyond the compiled modules.
+
+```sh
+npm install               # TypeScript compiler and Node types, nothing else
+cp .env.example .env      # then put your CoinGecko Pro API key in .env
+npm start                 # compiles to dist/, then serves http://localhost:8787
+npm test                  # unit tests for the LP maths
+npm run validate          # checks the fee model against the chain, takes about 8 minutes
+```
+
+The key stays on the server. The browser only ever talks to this server's `/api/*` routes.
+Responses are cached on disk in `cache/`; closed candle and trade windows are cached for good, so a
+second backtest of the same pool costs no API calls.
+
+## How Coingecko API is used
+
+CoinGecko is the data source for everything market-related. The app uses these Pro API endpoints:
+
+| Endpoint | Used for |
+| --- | --- |
+| `/onchain/pools/megafilter` | The screener: pools on every Solana DEX, filtered and sorted server-side |
+| `/onchain/search/pools` | Search by token, pair or pool address |
+| `/onchain/networks/solana/pools/{address}` | Pool page: price, TVL, volume by window, buy and sell volume, reserve composition |
+| `/onchain/networks/solana/pools/{address}/info` | Token health: holders, top-10 share, mint and freeze authority, GeckoTerminal score |
+| `/onchain/networks/solana/pools/{address}/ohlcv/{timeframe}` | Candles for charts, backtests and forecasts: 5-minute, 15-minute and hourly, in pool price and in USD |
+| `/onchain/networks/solana/pools/{address}/trades` | Recent trades: flow concentration, the trade tape, and liquidity implied by price impact |
+| `/onchain/networks/solana/pools/{address}/trades/range` | Past trades, to estimate what the pool's liquidity was on each sampled day of a backtest |
+| `/onchain/networks/solana/tokens/{mint}/pools` | Every pool of each tokenized stock token, and the same pair on other venues |
+| `/exchanges/{id}/tickers?depth=true` | 2% depth, as a rough second opinion on liquidity |
+| `/rwas/markets`, `/rwas/{id}` | The tokenized stock, ETF and commodity universe and its Solana mints |
+| `/derivatives?rwa_ids=` | Reference price (perpetual index), funding rate and open interest for each stock |
+| `/derivatives?coin_ids=` | Perpetuals on a pool's base token: funding, open interest and basis, as hedging information |
+| `/key` | Credit usage shown in the header |
+
+Two things are derived from CoinGecko data rather than read from it:
+
+- **Past pool liquidity.** CoinGecko has no history of active liquidity. We infer it from trades: on a
+  constant-liquidity curve, net quote flow divided by the change in the square root of price is the
+  liquidity. Checked against liquidity read on chain, it came out at 0.95x (Orca SOL/USDC),
+  0.99x (Raydium CLMM SOL/USDC), 1.08x and 1.01x (two Meteora DAMM v2 pools).
+- **Stock sessions.** Hourly candles are grouped into the New York regular session, extended hours,
+  overnight and weekend, to show when a stock pool trades and how far it gaps.
+
+The research behind these choices, including what each endpoint returns on Solana and where it
+falls short, is in [docs/coingecko-research.md](docs/coingecko-research.md) (Traditional Chinese).
+
+## How Solana is used
+
+Every pool in the app is a Solana DEX pool, and the app reads Solana directly for what market data
+cannot say:
+
+- **Which program owns the pool.** `getMultipleAccounts` on the pool address gives the owner
+  program, which decides the LP model. Recognised: Orca Whirlpool, Raydium CLMM, Raydium CPMM,
+  Raydium AMM v4, Byreal, PancakeSwap v3, Meteora DLMM, Meteora DLMM Pro, Meteora DAMM v2,
+  PumpSwap. Pools owned by proprietary market makers (HumidiFi, ZeroFi, Hadron), order books
+  (Manifest) and bonding curves (pump.fun, Raydium LaunchLab, Meteora DBC) are labelled as not open
+  to LPs, so nobody backtests a pool they cannot enter.
+- **Fee tier and LP share.** Decoded from the pool account and, where the venue keeps them there,
+  its config account. CoinGecko's `pool_fee_percentage` is empty for nearly all Solana pools.
+- **Active liquidity and price.** Decoded for tick-based pools. A decoder is only trusted when the
+  account's two mints match CoinGecko's tokens and its price is within 3% of CoinGecko's; otherwise
+  the on-chain figures are withheld and the page says so.
+- **Validation.** `scripts/validate.ts` reads each pool's fee-growth counter twice and compares the
+  true LP fee income in between with what the model predicts from CoinGecko trades.
+
+## Are the numbers right?
+
+Checks run on 2026-12-05, all reproducible:
+
+| Check | Result |
+| --- | --- |
+| Model against on-chain fee growth, 5-minute window, 4 pools | Model / chain between 0.988 and 1.009 (Orca SOL/USDC, Orca cbBTC/USDC, Raydium CLMM SOL/USDC, Raydium CLMM USD1/USDC) |
+| Same check from `scripts/validate.ts`, 2-minute window | Orca 0.999 and 0.998, Raydium 1.000 and 1.000 |
+| CoinGecko candle volume against the sum of its own trades | 1.0000 on two pools |
+| CoinGecko 24h volume against the venue's API | Orca within 0.5% (3 pools), Meteora within 1.5% (9 pools). Raydium's API reports 17% to 48% less than CoinGecko (4 pools); the fee-growth check shows the chain agrees with CoinGecko |
+| Decoded fee tier against the venue's API | Equal on Orca (3 pools), Raydium (4 pools), Meteora DLMM (3 pools) and Meteora DAMM v2 (5 pools without a fee schedule) |
+| Modelled LP fees against Meteora's reported LP fees, DAMM v2 | Within 2% on 3 pools |
+
+One row of that table is a pass for the whole chain of inputs at once: the fee-growth counter is
+the venue's own record of fees per unit of liquidity, so matching it means the volume, the fee
+tier, the LP share and the liquidity figure are all right together.
+
+Where the plain model is known to be off, the app corrects it and says so:
+
+- **Meteora DLMM** charges a variable fee on top of the base fee. Meteora's own lifetime figures
+  put LP income at 1.13x to 1.21x the base fee on three pools, and at 1.5x to 2.1x on a volatile
+  day. The backtest and forecast start from the pool's lifetime ratio as an editable fee multiplier.
+- **Meteora DAMM v2 fee schedules** and **Meteora DLMM Pro** fees are not decoded on chain; the
+  pool page takes the current fee from Meteora's API and marks it as such.
+
+## How the results are calculated
+
+- **Position.** A Uniswap-v3 style range position. Full-range pools are the same model with an
+  unbounded range.
+- **Fees per candle.** Volume x fee tier x LP share x the share of the candle's high-low span that
+  lies inside the range x the position's share of pool liquidity.
+- **Forecast.** A block bootstrap: each simulated hour copies a real hour's return, high-low span
+  and fee income per unit of liquidity, in 24-hour runs so that calm and wild stretches stay
+  together. The window's average trend is removed, so the forecast has no view on direction.
+- **Fees per $1 of arbitrage loss.** Over the last 90 days, fee income per unit of liquidity
+  divided by loss-versus-rebalancing per unit of liquidity (squared return x square root of price / 4).
+  Below $1, LPs at the price were not paid for the risk they carried.
+
+The maths is in [lib/engine.ts](lib/engine.ts), with no dependencies. The browser, the server and
+the tests all load the same compiled module.
+
+## Limits
+
+- Positions are passive: no rebalancing, no compounding, no transaction or entry swap costs.
+- Meteora DLMM is modelled as a uniform range. Curve and bid-ask shapes are not modelled.
+- Past liquidity is inferred from trades at up to 30 sampled days and smoothed. Single samples are
+  noisy, which is why every backtest prints the result at half and at double the liquidity.
+- PumpSwap's fee is assumed (0.25%, 0.20% to LPs) and marked with an asterisk.
+- CoinGecko's pool history on Solana starts on 2026-04-30 for the largest pools; affected pools are flagged.
+- A stock's reference price is a perpetual's index, not the exchange close. Sessions ignore market holidays.
+- A forecast assumes the next days resemble the last 90 in volatility and volume. It is not a prediction of price.
+
+## Built during the hackathon
+
+Everything in this repository was written from 1 December 2026 for this track. The visual language
+comes from our team's existing site, [lp.pintool.dev](https://lp.pintool.dev/): the colours, type
+and panel styles at the top of `web/style.css`, and the logo and font files in `web/assets`. No
+code from that project's data pipeline or backtester is used here. Charts are drawn with
+[Chart.js](https://www.chartjs.org/) 4.4.4 (MIT), vendored in `web/vendor`.
+
+## Layout
+
+```
+server.ts           HTTP server: static UI and the JSON API. The CoinGecko key stays here.
+lib/cg.ts           CoinGecko client: disk cache, request de-duplication, backoff
+lib/chain.ts        Solana pool account decoders and the program registry
+lib/venue.ts        Venue APIs, used only to cross-check
+lib/data.ts         What the UI asks for, assembled from the three above
+lib/engine.ts       LP maths: positions, backtest, forecast, implied liquidity
+lib/types.ts        Shapes shared by the server and the browser
+web/                The UI: HTML, CSS and TypeScript modules, no framework and no bundler
+scripts/validate.ts Model against on-chain fee growth
+test/               Unit tests for the engine
+dist/               Compiler output (not committed)
+```
+
+Market data by [CoinGecko](https://www.coingecko.com/en/api). Not financial advice.
