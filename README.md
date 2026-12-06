@@ -195,7 +195,7 @@ cannot say:
   their mint authority (Raydium's two authorities; a PumpSwap pool is its own LP mint's authority)
   and valued against the pool's LP supply. Layouts were taken from each program's source and checked
   on live accounts: LP-token positions came within 0.5% of the same share of CoinGecko's TVL, and
-  every decoded pool price within 0.2% of CoinGecko's.
+  every decoded pool price within 0.3% of CoinGecko's.
 - **Validation.** `scripts/validate.ts` reads each pool's fee-growth counter twice and compares the
   true LP fee income in between with what the model predicts from CoinGecko trades.
 

@@ -15,7 +15,7 @@ export async function renderStart() {
     <section class="page-head">
       <span class="eyebrow">tooLPin</span>
       <h1>Fee APR is not what LPs keep. <span>tooLPin shows what is left.</span></h1>
-      <p>A pool's fee APR counts what liquidity providers are paid. It leaves out what they lose when the price moves and arbitrageurs trade against the pool at the old price. tooLPin measures both for every listed Solana pool, grades each pool S to F, and checks your own positions. Information only: nothing here trades.</p>
+      <p>A pool's fee APR counts what liquidity providers are paid. It leaves out what they lose when the price moves and arbitrageurs trade against the pool at the old price. tooLPin measures both for every listed Solana pool, grades each pool S to F, and checks your own positions. Information only: nothing here trades. <a href="#/method">How the numbers are checked</a>.</p>
     </section>
     <section class="panel example" id="start-example"><span class="eyebrow">A live example</span><p class="muted">Loading today's pools…</p></section>
     <section class="paths">

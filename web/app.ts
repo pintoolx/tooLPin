@@ -3,6 +3,7 @@ import { renderAnalyst } from "./analyst.js";
 import { renderProtocols } from "./protocols.js";
 import { renderHome } from "./home.js";
 import { renderStart } from "./start.js";
+import { renderMethod } from "./method.js";
 import { renderPool } from "./pool.js";
 import { paintButton, renderWallet } from "./wallet.js";
 import type { Pool, PoolRisk, StockAsset } from "../lib/types.js";
@@ -146,6 +147,7 @@ function route() {
   else if (view === "analyst") renderAnalyst();
   else if (view === "protocols") renderProtocols();
   else if (view === "market") renderHome();
+  else if (view === "method") renderMethod();
   else renderStart();
 }
 window.addEventListener("hashchange", route);
