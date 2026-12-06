@@ -76,9 +76,13 @@ export interface WalletPosition {
   stay7d: number | null;
   vol: number | null;
   risk: PoolRisk | null;
+  /** The pool's grade on the last snapshot day, when it was different. */
+  was: { grade: string; day: string } | null;
   /** The best-rated listed pool for the same two tokens, when it is rated above this one. */
   better: { address: string; name: string; venue: string; grade: string } | null;
 }
+/** Grades on an earlier day, from the daily snapshot. */
+export interface Before { day: string; grades: Record<string, string | null> }
 export interface WalletView { owner: string; positions: WalletPosition[]; /** Positions found but not shown, and why. */ skipped: string[] }
 /**
  * What liquidity at the price earned in fees per dollar it lost to arbitrage, over up to 90 days.

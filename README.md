@@ -23,7 +23,10 @@ they were paid, how much volume sits in venues that take no public liquidity, an
 (most fees to LPs, best paid for the risk, dollar pairs, tokenized stocks furthest from their
 reference). "Paid for the risk" is fees earned per $1 lost to arbitrage over 90 days, worked out
 for every pool on the page by a background run. The table sorts on any column, switches between
-1h, 6h and 24h windows, filters by category, and keeps a watchlist in the browser.
+1h, 6h and 24h windows, filters by category, and keeps a watchlist in the browser. Each day the server
+keeps a snapshot of every overview pool's grade and figures (`cache/snapshots/`, one small file a day);
+Market today lists the pools whose grade moved since the last one, and the wallet page notes a move
+for each position's pool.
 
 **Rating.** Every pool on the overview and every tokenized stock pool is rated in the background
 and again each day; any other pool is rated when its page is opened, and the grade is kept. A pool gets a letter, S (best) to F, for each of four questions an LP asks,

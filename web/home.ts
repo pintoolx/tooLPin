@@ -1,5 +1,5 @@
 // Overview: what deserves an LP's attention today, from the busiest listed pools.
-import type { Pool, PoolRisk, StockAsset, Tag, TopPool } from "../lib/types.js";
+import type { Before, Pool, PoolRisk, StockAsset, Tag, TopPool } from "../lib/types.js";
 import { rank, ratingCell as cell } from "./rating.js";
 import { $, api, app, esc, feeCell, flags, message, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
 
@@ -57,8 +57,8 @@ export async function renderHome() {
       <p class="muted">Listed tokens only, at least $100K TVL, ranked from CoinGecko's 24-hour volume. LP fees are volume x fee tier x the share of the fee that goes to LPs, with the fee tier read from each pool's Solana account. Fee yield is those fees as a yearly rate on TVL: a pool-wide average over the chosen window, not a forecast and not what one range earns. Fees per $1 lost compares 90 days of those fees with what arbitrage took from liquidity at the price; the pool page shows how it is worked out. Click a column to sort. <a href="#/pools">Search every Solana pool</a></p>
     </section>`;
   const status = $("home-status"), table = $("home-table");
-  let pools: TopPool[], risk: Record<string, PoolRisk>;
-  try { ({ pools, risk } = await api<{ pools: TopPool[]; risk: Record<string, PoolRisk> }>("/api/top")); }
+  let pools: TopPool[], risk: Record<string, PoolRisk>, before: Before | null;
+  try { ({ pools, risk, before } = await api<{ pools: TopPool[]; risk: Record<string, PoolRisk>; before: Before | null }>("/api/top")); }
   catch (e) { status.textContent = `Could not load pools: ${message(e)}`; return; }
   if (!document.getElementById("home-table")) return; // the user has moved on
   status.textContent = "";
@@ -88,7 +88,8 @@ export async function renderHome() {
     board("board-risk", "Best paid for the risk", done ? boardRows(open.filter((p) => !p.tags.includes("dollar") && ok(paid(p)) && risk[p.address].days >= 30).sort(desc(paid)), paidCell) : `<li class="muted">Being worked out in the background. Reload in a few minutes.</li>`,
       `Fees earned for each $1 lost to arbitrage by liquidity at the price, over 90 days. Above $1, fees outran the loss. Dollar pairs are left out: their price barely moves.${done < open.length ? ` Worked out for ${done} of ${open.length} pools so far.` : ""}`) +
     board("board-dollar", "Dollar pairs", boardRows(open.filter((p) => p.tags.includes("dollar")).sort(desc(feeYield)), (p) => pct(feeYield(p), 0)), "Both tokens priced within 1% of $1: little price risk, so the fee yield is most of the story.") +
-    board("board-stocks", "Tokenized stocks off their reference", `<li class="muted">Loading…</li>`, "");
+    board("board-stocks", "Tokenized stocks off their reference", `<li class="muted">Loading…</li>`, "") +
+    moves(pools, risk, before);
   api<{ assets: StockAsset[] }>("/api/stocks").then(({ assets }) => {
     const el = document.getElementById("board-stocks");
     if (!el) return;
@@ -137,4 +138,15 @@ export async function renderHome() {
   pick("home-span", "span"); pick("home-category", "category");
   $<HTMLInputElement>("home-lp").onchange = (e) => { view.lpOnly = (e.target as HTMLInputElement).checked; draw(); };
   draw();
+}
+
+/** Pools whose grade changed since the last daily snapshot, largest first. */
+function moves(pools: TopPool[], risk: Record<string, PoolRisk>, before: Before | null) {
+  if (!before) return board("board-moves", "Rating moves", `<li class="muted">Grades are kept once a day. Moves show from the second day.</li>`, "");
+  const R = "SABCDF";
+  const moved = pools.filter((p) => { const now = risk[p.address]?.rating?.overall, was = before.grades[p.address]; return now && was && now !== was; }).sort((a, b) => b.tvlUsd - a.tvlUsd);
+  return board("board-moves", `Rating moves since ${esc(before.day)}`, boardRows(moved, (p) => {
+    const now = risk[p.address].rating!.overall!, was = before.grades[p.address]!;
+    return `<span class="${R.indexOf(now) < R.indexOf(was) ? "ok" : "bad"}">${esc(was)} → ${esc(now)}</span>`;
+  }), `${moved.length} of the pools here changed grade, largest first.`);
 }

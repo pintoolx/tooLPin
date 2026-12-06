@@ -13,7 +13,7 @@ window.addEventListener("wallet-standard:register-wallet", (e) => (e as CustomEv
 window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: registry }));
 const solanaWallets = () => wallets.filter((w) => w.chains.some((c) => c.startsWith("solana:")) && w.features["standard:connect"]);
 
-const KEY = "toolpin.wallet";
+const KEY = "toolpin.wallet", RANKS = "SABCDF";
 export const savedWallet = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
 function remember(address: string | null) {
   try { address ? localStorage.setItem(KEY, address) : localStorage.removeItem(KEY); } catch { /* storage unavailable: the address lasts for this visit */ }
@@ -122,6 +122,7 @@ export function insights(p: WalletPosition): { tone: "bad" | "warn" | "ok"; text
   }
   const g = p.risk?.rating?.overall;
   if (g && "DF".includes(g)) out.push({ tone: "bad", text: `The pool is rated ${g}${p.risk!.rating!.weakest ? `; weakest on ${DIMENSIONS[p.risk!.rating!.weakest].name.toLowerCase()}` : ""}.` });
+  if (p.was && g) out.push({ tone: RANKS.indexOf(g) > RANKS.indexOf(p.was.grade) ? "warn" : "ok", text: `The pool's rating moved from ${esc(p.was.grade)} to ${esc(g)} since ${esc(p.was.day)}.` });
   if (p.better) out.push({ tone: "warn", text: `The same pair is rated ${esc(p.better.grade)} on ${esc(p.better.venue)}.` });
   return out;
 }

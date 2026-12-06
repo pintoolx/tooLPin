@@ -1,11 +1,11 @@
 // Everything the UI asks for, assembled from CoinGecko plus on-chain pool accounts.
 // CoinGecko responses are untyped JSON:API documents; they become typed shapes (lib/types.ts) here.
-import { readFile, statfs, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, statfs, writeFile } from "node:fs/promises";
 import { cg, DIR, HttpError, usage } from "./cg.js";
 import { chainInfo } from "./chain.js";
 import { backtest, cleanVol, feesPerLoss, gbmInRangeProb, impliedLiquidity, lvrRate, robustVol, smoothed, unitAmounts, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
 import { compoundsItself } from "./protocols.js";
-import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats, WalletPosition, WalletView } from "./types.js";
+import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Before, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats, WalletPosition, WalletView } from "./types.js";
 import { busiestTenth, dailyVolume, grade, heldRange, IDLE_YIELD, markout, offPeg, overall, profitMeasure, regrade, type Check, type Dimension } from "./rating.js";
 import { venueStats } from "./venue.js";
 import { positions, type ChainPosition } from "./wallet.js";
@@ -475,9 +475,34 @@ function stale<T>(ttl: number, load: () => Promise<T>): () => Promise<T> {
 }
 
 /** Every listed pool holding at least $100K, busiest first, tagged by category, for the overview page. */
-export async function top(): Promise<{ pools: TopPool[]; risk: Record<string, PoolRisk> }> {
+export async function top(): Promise<{ pools: TopPool[]; risk: Record<string, PoolRisk>; before: Before | null }> {
   const pools = await topPools();
-  return { pools, risk: known(pools) };
+  return { pools, risk: known(pools), before: await before() };
+}
+
+// One file a day of every overview pool's grade and figures, kept with the cache. Read back for what changed.
+const SNAPS = new URL("snapshots/", DIR);
+let snapAt = 0, beforeDay = "", beforeValue: Promise<Before | null> = Promise.resolve(null);
+const today = () => new Date().toISOString().slice(0, 10);
+/** Today's snapshot, rewritten at most every quarter hour so it ends the day with the day's last grades. */
+function snapshot(pools: Pool[]) {
+  if (Date.now() - snapAt < 900e3) return;
+  snapAt = Date.now();
+  const rows = Object.fromEntries(pools.map((p) => { const r = riskDone.get(p.address); return [p.address, { g: r?.rating?.overall ?? null, fpl: r?.feesPerLoss ?? null, apr: p.feeApr24h, tvl: Math.round(p.tvlUsd), vol: Math.round(p.volumeUsd.h24 ?? 0) }]; }));
+  mkdir(SNAPS, { recursive: true }).then(() => writeFile(new URL(`${today()}.json`, SNAPS), JSON.stringify({ at: Date.now(), pools: rows }))).catch(() => {});
+}
+/** Grades on the latest day before today that has a snapshot; read once a day. */
+function before(): Promise<Before | null> {
+  if (beforeDay !== today()) {
+    beforeDay = today();
+    beforeValue = readdir(SNAPS).then(async (files) => {
+      const day = files.filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f) && f.slice(0, 10) < beforeDay).sort().at(-1);
+      if (!day) return null;
+      const s = JSON.parse(await readFile(new URL(day, SNAPS), "utf8"));
+      return { day: day.slice(0, 10), grades: Object.fromEntries(Object.entries(s.pools).map(([a, r]: [string, any]) => [a, r.g])) };
+    }).catch(() => null);
+  }
+  return beforeValue;
 }
 // Some 36 list pages and an on-chain lookup take several seconds, so only the first visitor after a start waits for them.
 const topPools = stale(60, async (): Promise<TopPool[]> => {
@@ -501,6 +526,7 @@ const topPools = stale(60, async (): Promise<TopPool[]> => {
   // One on-chain lookup for all of them: public RPC endpoints reject bursts of parallel calls.
   const withFees = await withChain(pools);
   refreshRisk(withFees);
+  snapshot(withFees);
   return withFees.map((p) => {
     const tags: Tag[] = [];
     if (stockMints.has(p.base.mint) || stockMints.has(p.quote.mint)) tags.push("stock");
@@ -668,14 +694,15 @@ export async function wallet(owner: string): Promise<WalletView> {
     const same = (q: Pool) => q.address !== p.address && new Set([q.base.mint, q.quote.mint, p.base.mint, p.quote.mint]).size === 2;
     const best = listed.filter(same).map((q) => ({ q, g: riskDone.get(q.address)?.rating?.overall })).filter((x) => x.g && (!grade || RANK.indexOf(x.g) < RANK.indexOf(grade)))
       .sort((a, b) => RANK.indexOf(a.g!) - RANK.indexOf(b.g!) || b.q.tvlUsd - a.q.tvlUsd)[0];
-    out.push({ ...v, risk: risk && brief(risk), better: best && grade ? { address: best.q.address, name: best.q.name, venue: best.q.chain.venue ?? best.q.dex.name, grade: best.g! } : null });
+    const was = (await before())?.grades[p.address];
+    out.push({ ...v, risk: risk && brief(risk), was: was && grade && was !== grade ? { grade: was, day: (await before())!.day } : null, better: best && grade ? { address: best.q.address, name: best.q.name, venue: best.q.chain.venue ?? best.q.dex.name, grade: best.g! } : null });
   }
   if (empty) skipped.push(`${empty} empty position${empty > 1 ? "s" : ""} (no liquidity left).`);
   return { owner, positions: out, skipped };
 }
 
 /** One position in the pool's own terms (quote per base, as CoinGecko lists it), valued and costed. */
-export function value(f: ChainPosition, p: Pool, vol: number | null): Omit<WalletPosition, "risk" | "better"> | null {
+export function value(f: ChainPosition, p: Pool, vol: number | null): Omit<WalletPosition, "risk" | "better" | "was"> | null {
   const forward = f.mintA === p.base.mint && f.mintB === p.quote.mint;
   if (!forward && !(f.mintA === p.quote.mint && f.mintB === p.base.mint)) return null;
   const [decA, decB] = forward ? [p.base.decimals, p.quote.decimals] : [p.quote.decimals, p.base.decimals];
