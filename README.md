@@ -249,6 +249,15 @@ Where the plain model is known to be off, the app corrects it and says so:
   taken off and the rest is divided by the LP fee.
 - **Volatility for the rating.** Standard deviation of hourly log returns, after removing bad
   prints: a move of more than eight typical moves that the next close takes straight back.
+- **Candles.** CoinGecko prices each trade by its own ratio, so a trade of a few base units prints
+  whatever rounding left (29/31 on a pair that trades at 1.000). On a dollar pair such prints sat
+  in about three hourly candles in ten and read as wicks of up to 5%. They are taken out before
+  anything uses the candles (`tidy` in `lib/engine.ts`): a candle with under $1 traded carries the
+  price before it; a close that jumps more than eight typical moves and is back within three
+  traded candles is flattened; a high or low reaches at most that band past the open and close.
+  The band widens with the square root of the candle's volume over the usual volume, so a crash
+  on heavy volume stays as it was: on Orca SOL/USDC every close of the last 90 days is unchanged.
+  On Byreal USDT/USDC the 90-day volatility falls from 20% to 3%.
 
 - **Position.** A Uniswap-v3 style range position. Full-range pools are the same model with an
   unbounded range.
@@ -278,6 +287,10 @@ the tests all load the same compiled module.
 - Suggested strategies come from 70 fixed setups over one period of one pool. The unseen third is a
   check against fitting the past, not a guarantee.
 - Meteora DLMM is modelled as a uniform range. Curve and bid-ask shapes are not modelled.
+- Cleaning the candles also removes a real spike that returns within three candles on ordinary
+  volume, and cuts a real wick to the band. Dollar values use CoinGecko's dollar price for each
+  candle, which wobbles by a few tenths of a percent on quiet pools: a drawdown near 1% on a
+  dollar pair is inside that noise.
 - Past liquidity is inferred from trades at up to 30 sampled days and smoothed. Single samples are
   noisy, which is why every backtest prints the result at half and at double the liquidity.
 - PumpSwap's fee is assumed (0.25%, 0.20% to LPs) and marked with an asterisk.

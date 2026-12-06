@@ -250,6 +250,53 @@ export function feesPerLoss(candles: Candle[], poolL: PoolL, lpTake: number): nu
   return loss > 0 ? fees / loss : null;
 }
 
+const middle = (v: number[]) => [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] ?? 0;
+/**
+ * Closes with bad prints taken out, and each candle's band, beyond which a move is looked at: eight typical moves,
+ * times the square root of how many times the usual volume the candle traded (trading is what moves a pool, and
+ * price impact grows with about the root of size, so a crash on sixteen times the volume may go four times as
+ * far), and at least 0.1%. `volume` is in dollars per candle.
+ */
+function cleanCloses(raw: number[], volume: number[]): { closes: number[]; band: number[] } {
+  const c = [...raw], live = c.flatMap((_, i) => (volume[i] >= 1 ? [i] : []));
+  if (!live.length) return { closes: c, band: c.map(() => Infinity) };
+  // Under a dollar of trading cannot move a pool, so such a candle carries the price before it.
+  for (let i = 0; i < c.length; i++) if (volume[i] < 1) c[i] = i < live[0] ? raw[live[0]] : c[i - 1];
+  const typical = 1.4826 * middle(live.slice(1).map((i, k) => Math.abs(Math.log(raw[i] / raw[live[k]])))), usual = middle(live.map((i) => volume[i]));
+  const band = volume.map((v) => Math.max(8 * typical * Math.sqrt(Math.max(1, v / usual)), 0.001));
+  // A jump past the band that is taken back within three traded candles was a bad last trade, not a move.
+  for (let k = 1; k < live.length; k++) {
+    const i = live[k], before = c[i - 1], jump = Math.abs(Math.log(c[i] / before));
+    const back = jump > band[i] ? live.slice(k + 1, k + 4).find((j) => Math.abs(Math.log(raw[j] / before)) < 0.25 * jump) : undefined;
+    if (back !== undefined) for (let j = i; j < back; j++) c[j] = before;
+  }
+  return { closes: c, band };
+}
+
+/**
+ * Candles from CoinGecko's two series for one pool, priced in the quote token (`tok`) and in dollars (`usd`), rows
+ * of [t, open, high, low, close, volume] at the same times in time order. CoinGecko prices each trade by its own
+ * ratio, so a trade of a few base units prints whatever rounding left: 29/31 for a pair that trades at 1.000.
+ * A range position reads such a print as time out of range and a rebalance rule acts on it, so they are taken out:
+ * closes as cleanCloses does, each open is the close before it, and a high or low reaches at most the candle's
+ * band past its open and close. The quote token's dollar price is the median of five candles: one pool's trades
+ * do not move it.
+ * ponytail: a real spike and return inside three candles on ordinary volume is flattened with the bad prints, and
+ * a real wick past the band is cut to it. Neither CoinGecko series tells them apart (the dollar one follows
+ * outside prices, not this pool); rebuilding candles from trades above a minimum size would, at some hundred
+ * times the API calls.
+ */
+export function tidy(tok: number[][], usd: number[][]): Candle[] {
+  const volume = usd.map((u) => u[5]);
+  const { closes: c, band } = cleanCloses(tok.map((x) => x[4]), volume), usdClose = cleanCloses(usd.map((x) => x[4]), volume).closes;
+  const q = c.map((v, i) => usdClose[i] / v);
+  return tok.map((x, i): Candle => {
+    const open = i ? c[i - 1] : Math.abs(Math.log(x[1] / c[0])) > band[0] ? c[0] : x[1];
+    const top = Math.max(open, c[i]), bottom = Math.min(open, c[i]), reach = volume[i] < 1 ? 1 : Math.exp(band[i]);
+    return [x[0], open, Math.max(top, Math.min(x[2], top * reach)), Math.min(bottom, Math.max(x[3], bottom / reach)), c[i], volume[i], middle(q.slice(Math.max(0, i - 2), i + 3))];
+  });
+}
+
 export function realizedVol(candles: Candle[]): number | null {
   const r: number[] = [];
   for (let i = 1; i < candles.length; i++) if (candles[i][4] > 0 && candles[i - 1][4] > 0) r.push(Math.log(candles[i][4] / candles[i - 1][4]));

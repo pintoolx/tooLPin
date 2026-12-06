@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backtest, baseShareAt, cleanVol, feesPerLoss, forecast, gbmInRangeProb, impliedLiquidity, inRangeShare, lvrRate, positionFor, positionValue, rangeAround, realizedVol, robustVol, scan, smoothed, type Candle, type Trade } from "../lib/engine.js";
+import { backtest, baseShareAt, cleanVol, feesPerLoss, forecast, gbmInRangeProb, impliedLiquidity, inRangeShare, lvrRate, positionFor, positionValue, rangeAround, realizedVol, robustVol, scan, smoothed, tidy, type Candle, type Trade } from "../lib/engine.js";
 
 const near = (a: number, b: number, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} != ${b}`);
 const candle = (t: number, o: number, h: number, l: number, c: number, vol = 0, q = 1): Candle => [t, o, h, l, c, vol, q];
@@ -176,4 +176,28 @@ test("clean volatility drops a print that is taken straight back, and keeps a mo
   assert.ok(realizedVol(candles(print))! > 3 * base); // the plain figure is ruined by the same print
   const shift = closes.map((v, i) => (i >= 200 ? v * 0.6 : v));
   assert.ok(cleanVol(candles(shift))! > 2 * base); // a fall that is not reversed is real risk
+});
+
+test("candles lose the prints a dust trade leaves and keep a move that stays", () => {
+  const n = 70, tok: number[][] = [], usd: number[][] = [];
+  for (let i = 0; i < n; i++) { // a dollar pair that sits at 1.000, quote token worth $1
+    const c = 1 + 0.00005 * Math.sin(i), o = 1 + 0.00005 * Math.sin(i - 1);
+    tok.push([i * 3600, o, Math.max(o, c) * 1.00002, Math.min(o, c) * 0.99998, c, 0]);
+    usd.push([i * 3600, o, Math.max(o, c) * 1.0002, Math.min(o, c) * 0.9998, c, 5000]);
+  }
+  // 10: thirty cents traded and printed 1.037; two empty candles carried it on
+  for (const i of [10, 11, 12]) { tok[i][2] = tok[i][4] = 1.037; if (i > 10) tok[i][1] = tok[i][3] = 1.037; usd[i][5] = i === 10 ? 0.3 : 0; }
+  tok[20][4] = tok[20][3] = 0.983; // the last trade of a candle was dust
+  tok[24][4] = tok[24][3] = 0.9936; tok[25][4] = tok[25][2] = 1.0101; // twice in a row, either way
+  tok[30][2] = 1.0476; // a dust trade inside a candle set its high
+  usd[45][4] = usd[45][2] = 1.0675; // the dollar series misprints
+  tok[55][4] = tok[55][3] = usd[55][4] = usd[55][3] = 0.995; usd[55][5] = 2e6; // a dip and return on 400 times the volume is a move
+  for (let i = 60; i < n; i++) for (const k of [1, 2, 3, 4]) if (i > 60 || k !== 1) { tok[i][k] *= 0.97; usd[i][k] *= 0.97; } // a fall that stays
+  const out = tidy(tok, usd);
+  for (const i of [10, 11, 12, 20, 24, 25, 30]) assert.ok(out[i][2] < 1.002 && out[i][3] > 0.998 && Math.abs(out[i][4] - 1) < 0.001, `candle ${i}: ${out[i]}`);
+  assert.deepEqual(out[5].slice(2, 5), tok[5].slice(2, 5)); // a quiet candle is left as it was
+  assert.equal(out[55][4], 0.995);
+  assert.ok(out[60][3] < 0.971 && Math.abs(out[65][4] / 0.97 - 1) < 0.001);
+  assert.ok(out.every((c) => Math.abs(c[6] - 1) < 0.001 && c[2] >= Math.max(c[1], c[4]) && c[3] <= Math.min(c[1], c[4])));
+  assert.equal(out[21][1], out[20][4]); // each open is the close before it
 });

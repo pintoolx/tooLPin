@@ -3,7 +3,7 @@
 import { mkdir, readdir, readFile, statfs, writeFile } from "node:fs/promises";
 import { cg, DIR, HttpError, usage } from "./cg.js";
 import { chainInfo } from "./chain.js";
-import { backtest, cleanVol, feesPerLoss, gbmInRangeProb, impliedLiquidity, lvrRate, robustVol, smoothed, unitAmounts, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
+import { backtest, cleanVol, feesPerLoss, gbmInRangeProb, impliedLiquidity, lvrRate, robustVol, smoothed, tidy, unitAmounts, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
 import { compoundsItself } from "./protocols.js";
 import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Before, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats, WalletPosition, WalletView } from "./types.js";
 import { busiestTenth, dailyVolume, grade, heldRange, IDLE_YIELD, markout, offPeg, overall, profitMeasure, regrade, type Check, type Dimension } from "./rating.js";
@@ -219,7 +219,7 @@ export async function candles(address: string, tf = "hour", agg = "1", days: str
   const now = Math.floor(Date.now() / 1000), from = now - span * DAY;
   const perChunk = Math.min(1000, Math.floor((180 * DAY) / step)); // 1000 candles and 6 months are both hard API caps
   const chunk = perChunk * step;
-  const rows = new Map<number, Candle>();
+  const rows = new Map<number, [tok: number[], usd: number[]]>();
   for (let end = (Math.floor(now / chunk) + 1) * chunk; end > from; end -= chunk) {
     const ttl = end <= now - step ? Infinity : 60;
     // before_timestamp is inclusive, so ask for one step earlier than the chunk's end.
@@ -228,12 +228,13 @@ export async function candles(address: string, tf = "hour", agg = "1", days: str
     const usdByT = new Map<number, number[]>(usd.data.attributes.ohlcv_list.map((c: number[]) => [c[0], c]));
     const list: number[][] = tok.data.attributes.ohlcv_list;
     if (!list.length) break; // before the pool's first tracked trade
-    for (const [t, o, h, l, c] of list) {
-      const u = usdByT.get(t);
-      if (u && c > 0 && t >= from && t <= now) rows.set(t, [t, o, h, l, c, u[5], u[4] / c]);
+    for (const c of list) {
+      const t = c[0], u = usdByT.get(t);
+      if (u && c[4] > 0 && t >= from && t <= now) rows.set(t, [c, u]);
     }
   }
-  const out = [...rows.values()].sort((a, b) => a[0] - b[0]);
+  const pairs = [...rows.values()].sort((a, b) => a[0][0] - b[0][0]);
+  const out = tidy(pairs.map((p) => p[0]), pairs.map((p) => p[1]));
   return { step, candles: out, requestedFrom: from, firstTs: out[0]?.[0] ?? null };
 }
 
@@ -335,11 +336,7 @@ export async function risk(address: string, known?: Pool): Promise<PoolRisk> {
   const typical = robustVol(hourly) ?? 0, pegged = typical < STABLE_VOL, vol = cleanVol(hourly) ?? typical;
   // Too few trades to sample the past: fall back to today's liquidity, read on chain or, for a constant-product
   // pool, worked out exactly from its reserves as sqrt(x * y).
-  let poolL: PoolL | undefined = samples >= 3 ? smoothed(history) : chain.liquidity;
-  if (!poolL && chain.kind === "full" && !venue?.range) {
-    const c = mapPool((await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex&include_volume_breakdown=true&include_composition=true`, 300)).data, new Map()).composition;
-    if (c && c.base > 0 && c.quote > 0) poolL = Math.sqrt(c.base * c.quote);
-  }
+  const poolL: PoolL | undefined = samples >= 3 ? smoothed(history) : chain.liquidity ?? (chain.kind === "full" && !venue?.range ? await reservesL(address) : undefined);
   const k = feeModel(chain, venue).k, lpShare = chain.lpShare ?? 1, lpTake = chain.feeRate * lpShare * k;
   const ratio = pegged || !poolL ? null : feesPerLoss(hourly, poolL, lpTake);
   const why = pegged ? "price too stable to measure" : !poolL ? "no liquidity estimate" : ratio == null ? "price did not move" : undefined;
@@ -395,6 +392,12 @@ export async function risk(address: string, known?: Pool): Promise<PoolRisk> {
  * What a server-side backtest of a pool needs: candles for the period, pool liquidity through it and the fee LPs earn.
  * It reads the same candles and samples the pool page does, so both arrive at the same result.
  */
+/** A constant-product pool's liquidity today, exactly, from its reserves: sqrt(x * y). */
+async function reservesL(address: string): Promise<number | undefined> {
+  const c = mapPool((await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex&include_volume_breakdown=true&include_composition=true`, 300)).data, new Map()).composition;
+  return c && c.base > 0 && c.quote > 0 ? Math.sqrt(c.base * c.quote) : undefined;
+}
+
 export async function modelInputs(address: string, days: number, hourly = false) {
   const [onChain] = await withChain([await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300).then((j) => mapPool(j.data, index(j)))]);
   const venue = await venueStats(address, onChain.chain);
@@ -404,7 +407,7 @@ export async function modelInputs(address: string, days: number, hourly = false)
   const [tf, agg] = hourly ? ["hour", "1"] : days <= 30 ? ["minute", "5"] : days <= 90 ? ["minute", "15"] : ["hour", "1"];
   const [{ candles: rows }, history] = await Promise.all([candles(address, tf, agg, days), liquidityHistory(address, days, c.feeRate, pool.quote.mint)]);
   if (rows.length < 10) throw new HttpError(400, "Not enough trading history in this period.");
-  const poolL = history.samples.length >= 3 ? smoothed(history.samples) : c.liquidity;
+  const poolL = history.samples.length >= 3 ? smoothed(history.samples) : c.liquidity ?? (c.kind === "full" && !venue?.range ? await reservesL(address) : undefined);
   if (!poolL) throw new HttpError(400, "No liquidity estimate is available for this pool.");
   return { pool, candles: rows, poolL, feeRate: c.feeRate * feeModel(c, venue).k, lpShare: c.lpShare ?? 1, full: c.kind === "full" || c.kind === "unknown" };
 }
@@ -413,7 +416,7 @@ export async function modelInputs(address: string, days: number, hourly = false)
 // ponytail: one JSON file; a table in a database once the history of a rating is wanted, or a second instance runs.
 const RATINGS = new URL("ratings.json", DIR);
 /** Raised when the way a rating is worked out changes, so kept ratings from before are worked out again. */
-const RULES = 2;
+const RULES = 3;
 type Kept = PoolRisk & { at: number; rules?: number };
 const riskDone = new Map<string, Kept>(await readFile(RATINGS, "utf8")
   .then((text) => (JSON.parse(text) as [string, Kept][]).map(([k, r]): [string, Kept] => [k, r.rating ? { ...r, rating: regrade(r.rating), at: r.rules === RULES ? r.at : 0 } : { ...r, at: 0 }])).catch(() => []));
@@ -489,7 +492,7 @@ function snapshot(pools: Pool[]) {
   if (Date.now() - snapAt < 900e3) return;
   snapAt = Date.now();
   const rows = Object.fromEntries(pools.map((p) => { const r = riskDone.get(p.address); return [p.address, { g: r?.rating?.overall ?? null, fpl: r?.feesPerLoss ?? null, apr: p.feeApr24h, tvl: Math.round(p.tvlUsd), vol: Math.round(p.volumeUsd.h24 ?? 0) }]; }));
-  mkdir(SNAPS, { recursive: true }).then(() => writeFile(new URL(`${today()}.json`, SNAPS), JSON.stringify({ at: Date.now(), pools: rows }))).catch(() => {});
+  mkdir(SNAPS, { recursive: true }).then(() => writeFile(new URL(`${today()}.json`, SNAPS), JSON.stringify({ at: Date.now(), rules: RULES, pools: rows }))).catch(() => {});
 }
 /** Grades on the latest day before today that has a snapshot; read once a day. */
 function before(): Promise<Before | null> {
@@ -499,6 +502,7 @@ function before(): Promise<Before | null> {
       const day = files.filter((f) => /^\d{4}-\d{2}-\d{2}\.json$/.test(f) && f.slice(0, 10) < beforeDay).sort().at(-1);
       if (!day) return null;
       const s = JSON.parse(await readFile(new URL(day, SNAPS), "utf8"));
+      if (s.rules !== RULES) return null; // grades worked out another way would show as moves that never happened
       return { day: day.slice(0, 10), grades: Object.fromEntries(Object.entries(s.pools).map(([a, r]: [string, any]) => [a, r.g])) };
     }).catch(() => null);
   }

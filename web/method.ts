@@ -37,6 +37,7 @@ export function renderMethod() {
         <li>Meteora DLMM charges a variable fee on top of the base fee: LP income ran at 1.13x to 1.21x the base fee on three pools, more on volatile days. Backtests start from the pool's own lifetime ratio, which can be edited. Wallet fee estimates use the base fee only, so they err low.</li>
         <li>Meteora DAMM v2 fee schedules and DLMM Pro fees are not in the pool account; the pool page takes them from Meteora's API and says so.</li>
         <li>PumpSwap's fee is assumed (0.25%, 0.20% to LPs) and marked with an asterisk.</li>
+        <li>CoinGecko prices each trade by its own ratio, so a trade of a few base units prints whatever rounding left: 29/31 on a pair that trades at 1.000. On a dollar pair such prints sat in about three hourly candles in ten. They are removed before anything uses the candles: a candle with under $1 traded carries the price before it, a close that jumps more than eight typical moves and is back within three traded candles is flattened, and a high or low reaches at most that far past the open and close. Heavy volume widens the allowance, so a real crash stays: every close on Orca SOL/USDC over 90 days is unchanged.</li>
       </ul>
     </section>
     <section class="panel"><h2>What the figures mean</h2>
@@ -47,6 +48,7 @@ export function renderMethod() {
         <li>A rating is an opinion formed from the last 90 days, not advice or a forecast. Its cut-offs are judgements, printed with every grade.</li>
         <li>Backtests rebalance at candle closes and do not charge the entry swap. Suggested strategies are checked on a third of the period they were not picked on; that is a check, not a guarantee.</li>
         <li>Meteora DLMM is modelled as a uniform range; curve and bid-ask shapes are not.</li>
+        <li>Removing bad prints also removes a real spike that returns within three candles on ordinary volume. Dollar values use CoinGecko's dollar price for each candle, which wobbles by a few tenths of a percent on quiet pools: a drawdown near 1% on a dollar pair is inside that noise.</li>
         <li>Wallet positions held in an Orca position bundle are not read yet. Unclaimed fees are not counted in a position's value.</li>
         <li>CoinGecko's pool history on Solana starts on 2026-04-30 for the largest pools; those pools are flagged.</li>
       </ul>
