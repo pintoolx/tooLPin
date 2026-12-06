@@ -12,6 +12,7 @@ const WEB = resolve(ROOT, "web"), BUILT = resolve(ROOT, "dist", "web"), ENGINE =
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2", ".json": "application/json" };
 
 async function api(path: string, q: Record<string, string>) {
+  if (path === "/api/top") return data.top();
   if (path === "/api/pools") return data.screener(q);
   if (path === "/api/stocks") return data.stocks();
   if (path === "/api/status") return data.status();

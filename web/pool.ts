@@ -1,5 +1,5 @@
 // Pool page: data, flow and liquidity, token health, stock sessions, backtest and forecast.
-import { backtest, forecast, poolLAt, realizedVol, type Bands, type Candle } from "../lib/engine.js";
+import { backtest, forecast, poolLAt, realizedVol, scan, type Bands, type Candle, type Strategy } from "../lib/engine.js";
 import type { CandlesResponse, LiquidityHistory, Peers, PoolDetail, StockAsset, TokenHealth } from "../lib/types.js";
 import { $, api, app, esc, feeCell, flags, message, MODEL, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
 
@@ -56,7 +56,7 @@ export async function renderPool(address: string) {
   app.innerHTML = `<p class="muted" role="status">Loading pool…</p>`;
   let p: PoolDetail;
   try { p = await api<PoolDetail>(`/api/pool/${address}`); }
-  catch (e) { app.innerHTML = `<p><a href="#/">Back to pools</a></p><div class="notice">Could not load this pool: ${esc(message(e))}</div>`; return; }
+  catch (e) { app.innerHTML = `<p><a href="#/">Back to the overview</a></p><div class="notice">Could not load this pool: ${esc(message(e))}</div>`; return; }
   if (location.hash !== `#/pool/${address}`) return;
   const c = p.chain, closed = c.kind === "closed", full = c.kind === "full" || c.kind === "unknown";
   const liq = p.liquidity;
@@ -88,7 +88,7 @@ export async function renderPool(address: string) {
   const ranges = full ? [["full", "Full range"]] : [["0.02", "2% each side"], ["0.05", "5% each side"], ["0.1", "10% each side"], ["0.2", "20% each side"], ["0.5", "50% each side"], ["full", "Full range"], ["custom", "Custom prices"]];
 
   app.innerHTML = `
-    <p><a href="${p.stock ? "#/stocks" : "#/"}">Back to ${p.stock ? "tokenized stocks" : "pools"}</a></p>
+    <p><a href="${p.stock ? "#/stocks" : "#/"}">Back to ${p.stock ? "tokenized stocks" : "the overview"}</a></p>
     <section class="page-head">
       <div class="pool-title"><h1>${esc(p.name)}</h1><span class="chip accent">${esc(c.venue ?? p.dex.name)}</span><span class="chip">${MODEL[c.kind]}</span>${p.stock ? `<span class="chip accent">${esc(p.stock.type)}: ${esc(p.stock.symbol)}</span>` : ""} ${flags(p)}</div>
       <span class="mono">${esc(p.address)}</span>
@@ -131,28 +131,42 @@ export async function renderPool(address: string) {
       <article class="panel"><span class="eyebrow">Hedging</span><h2>Perpetuals on ${esc(p.base.symbol)}</h2><div id="hedge"><p class="muted">Loading…</p></div></article>
     </section>
     ${closed ? "" : `
-    <section class="panel" id="backtest"><span class="eyebrow">Backtest</span><h2>Would this range have beaten holding?</h2>
-      <p class="muted">A passive position, deposited at the start of the period and never rebalanced, replayed over CoinGecko candles.</p>
+    <section class="panel" id="backtest"><span class="eyebrow">Backtest</span><h2>Would this position have beaten holding?</h2>
+      <p class="muted">A position deposited at the start of the period and replayed over CoinGecko candles. Leave it passive, or choose when it rebalances, what it holds afterwards and whether fees are reinvested.</p>
       <form class="backtest-form" id="bt-form">
-        <label class="field"><span class="eyebrow">Deposit, USD</span><input name="deposit" type="number" min="1" step="any" value="10000" inputmode="decimal" required></label>
-        <label class="field"><span class="eyebrow">Period</span><select name="days">${opt([["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["180", "Last 180 days"]], "30")}</select></label>
-        <label class="field"><span class="eyebrow">Range around entry price</span><select name="range">${opt(ranges, full ? "full" : "0.1")}</select></label>
-        <label class="field" hidden><span class="eyebrow">Lower price</span><input name="lower" type="number" min="0" step="any" value="${sig(p.price * 0.9, 6).replace(/,/g, "")}"></label>
-        <label class="field" hidden><span class="eyebrow">Upper price</span><input name="upper" type="number" min="0" step="any" value="${sig(p.price * 1.1, 6).replace(/,/g, "")}"></label>
-        <label class="field"><span class="eyebrow">Fee tier, %</span><input name="fee" type="number" min="0" max="50" step="any" value="${ok(c.feeRate) ? +(c.feeRate * 100).toFixed(4) : ""}" placeholder="e.g. 0.25" required></label>
-        <label class="field"><span class="eyebrow">Share of fees to LPs, %</span><input name="lp" type="number" min="0" max="100" step="any" value="${+((c.lpShare ?? 1) * 100).toFixed(2)}" required></label>
-        <label class="field"><span class="eyebrow">Pool liquidity</span><select name="source"><option value="history">Implied by trades, sampled through the period</option>${sources.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
-        <label class="field"><span class="eyebrow">Liquidity multiplier</span><input name="mult" type="number" min="0.01" step="any" value="1" required></label>
-        <label class="field"><span class="eyebrow">Fee multiplier</span><input name="feek" type="number" min="0.01" step="any" value="${feeK}" required></label>
+        <fieldset><legend class="eyebrow">Position</legend>
+          <label class="field"><span class="eyebrow">Deposit, USD</span><input name="deposit" type="number" min="1" step="any" value="10000" inputmode="decimal" required></label>
+          <label class="field"><span class="eyebrow">Period</span><select name="days">${opt([["7", "Last 7 days"], ["30", "Last 30 days"], ["90", "Last 90 days"], ["180", "Last 180 days"]], "30")}</select></label>
+          <label class="field"><span class="eyebrow">Range around entry price</span><select name="range">${opt(ranges, full ? "full" : "0.1")}</select></label>
+          <label class="field" hidden><span class="eyebrow">Lower price</span><input name="lower" type="number" min="0" step="any" value="${sig(p.price * 0.9, 6).replace(/,/g, "")}"></label>
+          <label class="field" hidden><span class="eyebrow">Upper price</span><input name="upper" type="number" min="0" step="any" value="${sig(p.price * 1.1, 6).replace(/,/g, "")}"></label>
+        </fieldset>
+        <fieldset><legend class="eyebrow">Strategy</legend>
+          <label class="field wide"${full ? " hidden" : ""}><span class="eyebrow">Rebalance</span><select name="trigger">${opt([["never", "Never: a passive position"], ["exit", "When the price leaves the range"], ["schedule", "On a fixed schedule"]], "never")}</select></label>
+          <label class="field" hidden><span class="eyebrow">Wait outside the range, hours</span><input name="wait" type="number" min="0" step="any" value="0" inputmode="decimal"></label>
+          <label class="field" hidden><span class="eyebrow">Rebalance every, hours</span><input name="every" type="number" min="1" step="any" value="24" inputmode="decimal"></label>
+          <label class="field wide" hidden><span class="eyebrow">Assets after a rebalance</span><select name="share">${opt([["0.5", `50% ${esc(p.base.symbol)}: range centred on price`], ["0.75", `75% ${esc(p.base.symbol)}: range mostly above price`], ["0.25", `25% ${esc(p.base.symbol)}: range mostly below price`], ["keep", "Keep what it holds: no swap"]], "0.5")}</select></label>
+          <label class="field"><span class="eyebrow">Fees</span><select name="compound">${opt([["0", "Held aside, not reinvested"], ["24", "Reinvested every day"], ["168", "Reinvested every week"], ...(full ? [] : [["Infinity", "Reinvested at each rebalance"]])], "0")}</select></label>
+          <label class="field" hidden><span class="eyebrow">Swap cost, % of amount swapped</span><input name="swap" type="number" min="0" max="50" step="any" value="${ok(c.feeRate) ? +(c.feeRate * 100).toFixed(4) : 0.1}" inputmode="decimal"></label>
+          <label class="field" hidden><span class="eyebrow">Network cost per transaction, USD</span><input name="tx" type="number" min="0" step="any" value="0.01" inputmode="decimal"></label>
+        </fieldset>
+        <fieldset><legend class="eyebrow">Model inputs</legend>
+          <label class="field"><span class="eyebrow">Fee tier, %</span><input name="fee" type="number" min="0" max="50" step="any" value="${ok(c.feeRate) ? +(c.feeRate * 100).toFixed(4) : ""}" placeholder="e.g. 0.25" required></label>
+          <label class="field"><span class="eyebrow">Share of fees to LPs, %</span><input name="lp" type="number" min="0" max="100" step="any" value="${+((c.lpShare ?? 1) * 100).toFixed(2)}" required></label>
+          <label class="field wide"><span class="eyebrow">Pool liquidity</span><select name="source"><option value="history">Implied by trades, sampled through the period</option>${sources.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+          <label class="field"><span class="eyebrow">Liquidity multiplier</span><input name="mult" type="number" min="0.01" step="any" value="1" required></label>
+          <label class="field"><span class="eyebrow">Fee multiplier</span><input name="feek" type="number" min="0.01" step="any" value="${feeK}" required></label>
+        </fieldset>
       </form>
-      <button class="primary" id="bt-run" type="button">Run backtest</button>
+      <div class="actions"><button class="primary" id="bt-run" type="button">Run backtest</button><button class="secondary" id="bt-suggest" type="button">Suggest strategies</button></div>
       <p class="muted" id="bt-status" role="status"></p>
       <section class="summary" id="bt-stats"></section>
       <div class="grid" id="bt-charts" hidden><div><p class="eyebrow">Position value, USD</p><div class="chart"><canvas id="bt-value"></canvas></div></div><div><p class="eyebrow">Price and range</p><div class="chart"><canvas id="bt-price"></canvas></div></div></div>
       <ul class="assume" id="bt-assume"></ul>
+      <div id="bt-scan"></div>
     </section>
     <section class="panel" id="forecast"><span class="eyebrow">Forecast</span><h2>What could the next days look like?</h2>
-      <p class="muted">500 simulated paths, rebuilt from this pool's own last 90 days of hourly moves and volume. It uses the deposit, range, fee and liquidity multiplier set above, with the range centred on the current price.</p>
+      <p class="muted">500 simulated paths, rebuilt from this pool's own last 90 days of hourly moves and volume. It uses the deposit, range, fee and liquidity multiplier set above, with the range centred on the current price. The forecast is for a passive position: rebalancing and reinvesting are not simulated.</p>
       <div class="segmented" role="group" aria-label="Horizon" id="fc-horizon">${[[24, "1 day"], [168, "7 days"], [720, "30 days"]].map(([h, l]) => `<button type="button" data-steps="${h}" aria-pressed="${h === 168}">${l}</button>`).join("")}</div>
       <p class="muted" id="fc-status" role="status"></p>
       <section class="summary" id="fc-stats"></section>
@@ -205,8 +219,13 @@ export async function renderPool(address: string) {
   const form = $<HTMLFormElement>("bt-form");
   const field = (name: string) => form.elements.namedItem(name) as HTMLInputElement;
   const val = (name: string) => field(name).value;
-  const toggleCustom = () => { const custom = val("range") === "custom"; for (const n of ["lower", "upper"]) field(n).closest("label")!.hidden = !custom; };
-  field("range").addEventListener("change", toggleCustom);
+  /** Shows only the fields the current choices use. */
+  const syncFields = () => {
+    const custom = val("range") === "custom", trigger = val("trigger"), managed = trigger !== "never" || val("compound") !== "0";
+    const show: Record<string, boolean> = { lower: custom, upper: custom, wait: trigger === "exit", every: trigger === "schedule", share: trigger !== "never", swap: managed, tx: managed };
+    for (const [name, on] of Object.entries(show)) field(name).closest("label")!.hidden = !on;
+  };
+  form.addEventListener("change", syncFields);
   form.addEventListener("submit", (e) => e.preventDefault());
   /** Inputs shared by backtest and forecast; throws a readable message when one is invalid. */
   const inputs = (centre: number) => {
@@ -219,9 +238,25 @@ export async function renderPool(address: string) {
     let Pa = 0, Pb = Infinity;
     if (val("range") === "custom") { Pa = Number(val("lower")); Pb = Number(val("upper")); if (!(Pa >= 0 && Pb > Pa)) throw new Error("Upper price must be above lower price."); }
     else if (val("range") !== "full") { const w = Number(val("range")); Pa = centre / (1 + w); Pb = centre * (1 + w); }
-    return { deposit, feeRate, lpShare, mult, Pa, Pb, k };
+    // A range open at either end has no width to carry over, so there is nothing to rebalance.
+    const trigger = Pa > 0 && Pb < Infinity ? (val("trigger") as NonNullable<Strategy["trigger"]>) : "never";
+    const strategy: Strategy = {
+      trigger, waitHours: Number(val("wait")), everyHours: Number(val("every")),
+      baseShare: val("share") === "keep" ? "keep" : Number(val("share")),
+      compoundHours: val("compound") === "Infinity" && trigger === "never" ? 0 : Number(val("compound")),
+      swapCost: Number(val("swap")) / 100, txCostUsd: Number(val("tx")),
+    };
+    return { deposit, feeRate, lpShare, mult, Pa, Pb, k, strategy };
   };
   const rangeText = (Pa: number, Pb: number) => (Pa === 0 && Pb === Infinity ? "full range" : `${sig(Pa, 5)} to ${sig(Pb, 5)} ${esc(p.quote.symbol)} per ${esc(p.base.symbol)}`);
+  const hours = (h: number) => (h >= 24 && h % 24 === 0 ? (h === 24 ? "1 day" : `${h / 24} days`) : h === 1 ? "1 hour" : `${h} hours`);
+  const every = (h: number) => `every ${hours(h).replace(/^1 /, "")}`;
+  /** A strategy in words, for the assumptions and the suggestions table. */
+  const describe = (s: Strategy) => ({
+    when: s.trigger === "exit" ? (s.waitHours ? `After ${hours(s.waitHours)} outside the range` : "On leaving the range") : s.trigger === "schedule" ? `E${every(s.everyHours ?? 0).slice(1)}` : "Never",
+    assets: s.trigger === "exit" || s.trigger === "schedule" ? (s.baseShare === "keep" ? "No swap" : `${pct(s.baseShare ?? 0.5, 0)} ${esc(p.base.symbol)}`) : "n/a",
+    fees: !s.compoundHours ? "Held aside" : s.compoundHours === Infinity ? "Reinvested at each rebalance" : `Reinvested ${every(s.compoundHours)}`,
+  });
   const calNote = (fk: number) => (fk === feeK && feeKWhy ? `Fee multiplier ${fk}: ${feeKWhy}` : fk !== 1 ? `Fee multiplier ${fk} was set by hand.` : "");
   const modelNotes = () => [
     c.kind === "dlmm" ? "Meteora DLMM is modelled as a uniform range. Its variable fee rises with volatility, so a calm period earns less than the lifetime average and a wild one more; curve and bid-ask shapes are not modelled." : "",
@@ -230,8 +265,10 @@ export async function renderPool(address: string) {
   ].filter(Boolean);
 
   const liqMemo: Record<string, Promise<LiquidityHistory>> = {};
+  type Liquidity = number | [t: number, L: number][];
+  const scaled = (poolL: Liquidity, k: number): Liquidity => (typeof poolL === "number" ? poolL * k : poolL.map(([t, l]): [number, number] => [t, l * k]));
   /** Pool liquidity for the engine from the form's choice: [[t, L]] samples over `days`, or one constant figure. */
-  const poolLiquidity = async (days: number, feeRate: number, mult: number, say: (text: string) => void): Promise<{ poolL: number | [number, number][]; liqText: string }> => {
+  const poolLiquidity = async (days: number, feeRate: number, mult: number, say: (text: string) => void): Promise<{ poolL: Liquidity; liqText: string }> => {
     if (val("source") !== "history") {
       const poolL = sources.find(([k]) => k === val("source"))![2] * mult;
       return { poolL, liqText: `Pool liquidity: today's figure held constant through the period, ${usd(moveCost(poolL, p))} to move price 1%. Past liquidity may have differed.` };
@@ -249,41 +286,93 @@ export async function renderPool(address: string) {
     return { poolL: nowL * mult, liqText: `Pool liquidity: too few trades to sample the past (${samples.length} usable days), so today's figure is used throughout: ${usd(moveCost(nowL * mult, p))} to move price 1%. Past liquidity may have differed.` };
   };
 
-  $("bt-run").onclick = async () => {
+  /** Candles, inputs and pool liquidity for the period chosen in the form. */
+  const prepare = async (say: (text: string) => void) => {
+    const days = Number(val("days"));
+    const [tf, agg] = days <= 30 ? ["minute", 5] : days <= 90 ? ["minute", 15] : ["hour", 1];
+    say("Loading candles…");
+    const { candles, requestedFrom } = await api<CandlesResponse>(`/api/pool/${address}/candles?tf=${tf}&agg=${agg}&days=${days}`);
+    if (candles.length < 10) throw new Error("Not enough trading history in this period.");
+    const input = inputs(candles[0][1]);
+    const liquidity = await poolLiquidity(days, input.feeRate, input.mult, say);
+    const dataText = `Data: ${candles.length} ${agg}-${tf} candles from CoinGecko.${candles[0][0] > requestedFrom + 2 * 86400 ? ` History for this pool starts ${new Date(candles[0][0] * 1000).toISOString().slice(0, 10)}, later than the period asked for.` : ""}`;
+    return { ...input, ...liquidity, candles, dataText };
+  };
+
+  const runBacktest = async () => {
     const status = $("bt-status"), statsEl = $("bt-stats"), assume = $("bt-assume");
     statsEl.innerHTML = ""; assume.innerHTML = ""; $("bt-charts").hidden = true;
     try {
-      const days = Number(val("days"));
-      const [tf, agg] = days <= 30 ? ["minute", 5] : days <= 90 ? ["minute", 15] : ["hour", 1];
-      status.textContent = "Loading candles…";
-      const { candles, requestedFrom } = await api<CandlesResponse>(`/api/pool/${address}/candles?tf=${tf}&agg=${agg}&days=${days}`);
-      if (candles.length < 10) throw new Error("Not enough trading history in this period.");
-      const { deposit, feeRate, lpShare, mult, Pa, Pb, k: fk } = inputs(candles[0][1]);
-      const { poolL, liqText } = await poolLiquidity(days, feeRate, mult, (m) => { status.textContent = m; });
-      const run = (k: number) => backtest({ candles, depositUsd: deposit, Pa, Pb, feeRate: feeRate * fk, lpShare, poolL: typeof poolL === "number" ? poolL * k : poolL.map(([t, l]): [number, number] => [t, l * k]) });
+      const { candles, deposit, feeRate, lpShare, Pa, Pb, k: fk, strategy, poolL, liqText, dataText } = await prepare((m) => { status.textContent = m; });
+      const run = (k: number) => backtest({ candles, depositUsd: deposit, Pa, Pb, feeRate: feeRate * fk, lpShare, strategy, poolL: scaled(poolL, k) });
       const r = run(1), half = run(0.5), double = run(2);
+      const managed = strategy.trigger !== "never" || !!strategy.compoundHours, words = describe(strategy);
       const of = (v: number) => `${signedPct(v / deposit)} of deposit`;
       statsEl.innerHTML =
         stat("Net vs holding", usd(r.netVsHodlUsd), of(r.netVsHodlUsd), r.netVsHodlUsd >= 0 ? "positive" : "negative") +
         stat("Fees earned", usd(r.feesUsd), `${pct(r.feeApr, 0)} APR on deposit`) +
-        stat("Impermanent loss", usd(r.ilUsd), of(r.ilUsd)) +
+        stat(r.rebalances ? "Divergence loss" : "Impermanent loss", usd(r.ilUsd), r.rebalances ? "locked in at each rebalance" : of(r.ilUsd)) +
+        (managed ? (strategy.trigger === "never" ? stat("Reinvestments", String(r.reinvestments), `${usd(r.costsUsd)} in swap and network costs`) : stat("Rebalances", String(r.rebalances), `${usd(r.costsUsd)} in swap and network costs`)) : "") +
         stat("Net P&L in USD", usd(r.netPnlUsd), of(r.netPnlUsd), r.netPnlUsd >= 0 ? "positive" : "negative") +
         stat("Time in range", pct(r.timeInRange, 0), r.timeInRange < 0.5 ? "low: treat result as rough" : "") +
         stat("Max drawdown", pct(r.maxDrawdown, 1), "position plus fees");
-      const rows = thin(r.series);
+      const rows = thin(r.series), end = rows.at(-1)![0];
       $("bt-charts").hidden = false;
-      draw("bt-value", "line", [line("LP position plus fees", rows.map((s) => ({ x: s[0], y: s[1] + s[3] })), ACCENT), line("Holding the entry tokens", rows.map((s) => ({ x: s[0], y: s[2] })), PINK), line("Deposit", [{ x: rows[0][0], y: deposit }, { x: rows.at(-1)![0], y: deposit }], INK, { borderDash: [6, 4], borderWidth: 1 })], { yFmt: (v) => usd(v), span: r.days * 86400 });
-      const bound = (v: number, label: string) => line(label, [{ x: rows[0][0], y: v }, { x: rows.at(-1)![0], y: v }], INK, { borderDash: [6, 4], borderWidth: 1 });
-      draw("bt-price", "line", [line("Price", rows.map((s) => ({ x: s[0], y: s[4] })), ACCENT), ...(Pa > 0 ? [bound(Pa, "Range")] : []), ...(Pb < Infinity ? [bound(Pb, "")] : [])], { yFmt: (v) => sig(v, 4), span: r.days * 86400 });
+      draw("bt-value", "line", [line("LP position plus fees", rows.map((s) => ({ x: s[0], y: s[1] + s[3] })), ACCENT), line("Holding the entry tokens", rows.map((s) => ({ x: s[0], y: s[2] })), PINK), line("Deposit", [{ x: rows[0][0], y: deposit }, { x: end, y: deposit }], INK, { borderDash: [6, 4], borderWidth: 1 })], { yFmt: (v) => usd(v), span: r.days * 86400 });
+      // Each range holds from its own start to the next one's, so a rebalance shows as a step.
+      const bound = (k: 1 | 2, label: string) => line(label, r.ranges.flatMap((g, i) => [{ x: g[0], y: g[k] }, { x: r.ranges[i + 1]?.[0] ?? end, y: g[k] }]), INK, { borderDash: [6, 4], borderWidth: 1 });
+      draw("bt-price", "line", [line("Price", rows.map((s) => ({ x: s[0], y: s[4] })), ACCENT), ...(Pa > 0 ? [bound(1, "Range")] : []), ...(Pb < Infinity ? [bound(2, "")] : [])], { yFmt: (v) => sig(v, 4), span: r.days * 86400 });
       assume.innerHTML = [
-        `Range: ${rangeText(Pa, Pb)}, entered at ${sig(r.P0, 6)}. Never rebalanced; fees are held in USD and not compounded; entry swap and transaction costs are ignored.`,
-        `Data: ${candles.length} ${agg}-${tf} candles over ${r.days.toFixed(1)} days from CoinGecko.${candles[0][0] > requestedFrom + 2 * 86400 ? ` History for this pool starts ${new Date(candles[0][0] * 1000).toISOString().slice(0, 10)}, later than the period asked for.` : ""}`,
+        `Range: ${rangeText(Pa, Pb)}, entered at ${sig(r.P0, 6)}, over ${r.days.toFixed(1)} days. The cost of the entry swap is ignored.`,
+        !managed ? "Passive: never rebalanced; fees are held in USD and not reinvested." : [
+          `Strategy: rebalance ${words.when.toLowerCase()}.`,
+          strategy.trigger === "never" ? "" : strategy.baseShare === "keep" ? "The new range keeps the old width and is placed around the tokens the position holds, so nothing is swapped." : `The new range keeps the old width and is placed so the position holds ${words.assets}; the difference is swapped at ${+((strategy.swapCost ?? 0) * 100).toFixed(4)}% plus the price impact of that swap against this pool's liquidity.`,
+          `Fees: ${words.fees.toLowerCase()}${strategy.compoundHours ? ", assumed to arrive half in each token" : ""}. Each transaction costs ${usd(strategy.txCostUsd)}.`,
+          `Result: ${r.rebalances} rebalances and ${r.reinvestments} separate reinvestments, costing ${usd(r.costsUsd)} in all. The check is made once per candle, at its close.`,
+        ].filter(Boolean).join(" "),
+        val("trigger") !== "never" && strategy.trigger === "never" ? "A range open at either end has nothing to rebalance, so the rebalance setting was not used." : "",
+        dataText,
         `Fees per candle: volume x ${(feeRate * 100).toFixed(4)}% x ${pct(lpShare, 0)} to LPs${fk !== 1 ? ` x ${fk} fee multiplier` : ""} x share of the candle's price span inside the range x your share of pool liquidity.`,
         calNote(fk),
         liqText,
         `Sensitivity: with half the pool liquidity, fees would be ${usd(half.feesUsd)} and net vs holding ${usd(half.netVsHodlUsd)}; with double, ${usd(double.feesUsd)} and ${usd(double.netVsHodlUsd)}.`,
         ...modelNotes(),
       ].filter(Boolean).map((t) => `<li>${t}</li>`).join("");
+      status.textContent = "";
+    } catch (e) { status.textContent = message(e); }
+  };
+  $("bt-run").onclick = runBacktest;
+
+  // Suggestions: every preset width against every way of managing it, ranked on the first two thirds
+  // of the period and then shown on the last third, which the ranking never saw.
+  $("bt-suggest").onclick = async () => {
+    const status = $("bt-status"), out = $("bt-scan");
+    out.innerHTML = "";
+    try {
+      const { candles, deposit, feeRate, lpShare, k: fk, strategy: mine, poolL } = await prepare((m) => { status.textContent = m; });
+      const manage: Strategy[] = full ? [{}] : [{}, { trigger: "exit" }, { trigger: "exit", baseShare: "keep" }, { trigger: "exit", waitHours: 4 }, { trigger: "exit", waitHours: 24 }, { trigger: "schedule", everyHours: 24 }, { trigger: "schedule", everyHours: 168 }];
+      const candidates = (full ? [Infinity] : [0.02, 0.05, 0.1, 0.2, 0.5]).flatMap((width) => manage.flatMap((m) => [0, 24].map((compoundHours) => (
+        { width, strategy: { trigger: "never", waitHours: 0, everyHours: 24, baseShare: 0.5, ...m, compoundHours, swapCost: mine.swapCost, txCostUsd: mine.txCostUsd } satisfies Strategy }))));
+      const ranked = scan({ candles, depositUsd: deposit, feeRate: feeRate * fk, lpShare, poolL }, candidates);
+      const best = ranked[0], shown = ranked.slice(0, 8);
+      const unseenRank = [...ranked].sort((a, b) => b.unseen.netVsHodl - a.unseen.netVsHodl).indexOf(best) + 1;
+      const d1 = best.seen.days.toFixed(0), d2 = best.unseen.days.toFixed(0), beat = ranked.filter((x) => x.unseen.netVsHodl > 0).length;
+      const widthText = (w: number) => (w === Infinity ? "Full range" : `${pct(w, 0)} each side`);
+      out.innerHTML = `<h3>Suggested strategies</h3>
+        <p class="muted">${ranked.length} setups were tried with your deposit, fee and cost inputs. They are ranked on the first ${d1} days only; the last ${d2} days were kept back as a check.</p>
+        <div class="notice info">The best setup on the first ${d1} days made ${signedPct(best.seen.netVsHodl)} against holding. On the ${d2} days it was not picked from, it made ${signedPct(best.unseen.netVsHodl)} and ranked ${unseenRank} of ${ranked.length}. ${beat} of ${ranked.length} setups beat holding on those days.</div>
+        <div class="table-wrap"><table><thead><tr><th>Range</th><th>Rebalance</th><th>Assets after</th><th>Fees</th><th class="num">Net vs holding, first ${d1}d</th><th class="num">Next ${d2}d, unseen</th><th class="num">Rebalances</th><th></th></tr></thead><tbody>${shown.map((x, i) => { const w = describe(x.strategy); return `<tr><td>${widthText(x.width)}</td><td>${w.when}</td><td>${w.assets}</td><td>${w.fees}</td><td class="num ${tone(x.seen.netVsHodl)}">${signedPct(x.seen.netVsHodl)}</td><td class="num ${tone(x.unseen.netVsHodl)}">${signedPct(x.unseen.netVsHodl)}</td><td class="num">${x.seen.rebalances + x.unseen.rebalances}</td><td><button type="button" class="apply" data-i="${i}">Apply</button></td></tr>`; }).join("")}</tbody></table></div>
+        <p class="muted">Each period starts a fresh position at that period's first price. A setup that wins the first period and loses the second fitted the past rather than found something. Past results do not predict future ones.</p>`;
+      out.onclick = (e) => {
+        const button = (e.target as Element).closest<HTMLButtonElement>("button.apply");
+        if (!button) return;
+        const { width, strategy } = shown[Number(button.dataset.i)];
+        const set: Record<string, string> = { range: width === Infinity ? "full" : String(width), trigger: strategy.trigger ?? "never", wait: String(strategy.waitHours), every: String(strategy.everyHours), share: String(strategy.baseShare), compound: String(strategy.compoundHours) };
+        for (const [name, value] of Object.entries(set)) field(name).value = value;
+        form.dispatchEvent(new Event("change")); // shows the right fields and refreshes the forecast
+        $("backtest").scrollIntoView();
+        runBacktest();
+      };
       status.textContent = "";
     } catch (e) { status.textContent = message(e); }
   };

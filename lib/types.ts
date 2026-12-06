@@ -47,6 +47,9 @@ export interface PoolMarket {
   flags: Flag[];
 }
 export interface Pool extends PoolMarket { chain: ChainInfo; feeApr24h: number | null }
+/** Overview categories: SOL / BTC / ETH pairs, pairs of two dollar-priced tokens, tokenized stocks and RWA, pools under a week old. */
+export type Tag = "major" | "dollar" | "stock" | "new";
+export interface TopPool extends Pool { tags: Tag[] }
 
 export interface TokenHealth {
   mint: string; symbol: string; name: string; coinId: string | null; image: string | null;

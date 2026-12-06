@@ -13,6 +13,12 @@ Built for the Superteam Earn track "Long Tail: Trading & Financial Markets with 
 
 ## What it does
 
+**Overview.** The 100 busiest listed pools, read for an LP: fees paid to LPs in the last day, where
+they were paid, how much volume sits in venues that take no public liquidity, and four rankings
+(most fees to LPs, highest fee yield, dollar pairs, tokenized stocks furthest from their
+reference). The table sorts on any column, switches between 1h, 6h and 24h windows, filters by
+category, and keeps a watchlist in the browser.
+
 **Pool screener.** Pools across all Solana DEXes, filtered by venue, TVL and volume, or searched by
 token, pair or address. Each row shows what CoinGecko does not carry: the LP model of the pool
 (concentrated with ticks, concentrated with bins, full range, or not open to LPs at all), its fee
@@ -25,9 +31,15 @@ the venue's own figures. Two more panels answer what an LP asks next: where else
 be LPed (fee tier, TVL, volume and fee APR on every venue), and which perpetuals could hedge the
 position, with their funding rates.
 
-**Backtest.** A passive range position replayed over CoinGecko candles: fees, impermanent loss, net
+**Backtest.** A range position replayed over CoinGecko candles: fees, impermanent loss, net
 result against simply holding, time in range, drawdown. Every assumption is printed under the
 result, with a sensitivity line for the least certain input (pool liquidity).
+
+**Strategies.** The position can be left passive or managed: rebalance when the price leaves the
+range (at once or after a wait) or on a schedule, choose the asset split after each rebalance or
+keep the tokens and swap nothing, and reinvest fees or hold them aside. Swap cost, price impact
+and network cost are charged. "Suggest strategies" tries 70 setups, ranks them on the first two
+thirds of the period, and shows what each then did on the last third, which the ranking never saw.
 
 **Forecast.** 500 simulated paths built from the pool's own last 90 days: probability of staying in
 range, when the range is likely to be left, the spread of outcomes against holding, and the fee
@@ -37,7 +49,7 @@ APR needed to break even against arbitrage losses.
 perpetual's index: premium per pool, hedge funding, and how the pool behaves while the stock market
 is shut (volume and volatility by session, and the size of weekend gaps).
 
-![Pool screener](docs/screenshots/1-screener.png)
+![Overview](docs/screenshots/1-overview.png)
 ![Backtest with its assumptions](docs/screenshots/2-backtest.png)
 ![Forecast](docs/screenshots/3-forecast.png)
 ![Tokenized stocks](docs/screenshots/4-tokenized-stocks.png)
@@ -65,7 +77,7 @@ CoinGecko is the data source for everything market-related. The app uses these P
 
 | Endpoint | Used for |
 | --- | --- |
-| `/onchain/pools/megafilter` | The screener: pools on every Solana DEX, filtered and sorted server-side |
+| `/onchain/pools/megafilter` | The overview's 100 busiest pools and the screener: pools on every Solana DEX, filtered and sorted server-side |
 | `/onchain/search/pools` | Search by token, pair or pool address |
 | `/onchain/networks/solana/pools/{address}` | Pool page: price, TVL, volume by window, buy and sell volume, reserve composition |
 | `/onchain/networks/solana/pools/{address}/info` | Token health: holders, top-10 share, mint and freeze authority, GeckoTerminal score |
@@ -141,6 +153,13 @@ Where the plain model is known to be off, the app corrects it and says so:
   unbounded range.
 - **Fees per candle.** Volume x fee tier x LP share x the share of the candle's high-low span that
   lies inside the range x the position's share of pool liquidity.
+- **Rebalancing.** Checked once per candle, at its close. The new range keeps the old width and
+  is placed so the position holds the chosen share in the base token; an even split centres it
+  on the price. The difference is swapped at the swap cost plus the price impact of that swap
+  against the pool's own liquidity, swap size / (L x square root of price). Reinvested fees are
+  assumed to arrive half in each token. A reinvestment that would cost more than it adds waits.
+- **Suggested strategies.** Each setup is run twice, on the first two thirds of the candles and
+  on the last third, starting a fresh position each time. The ranking uses the first run only.
 - **Forecast.** A block bootstrap: each simulated hour copies a real hour's return, high-low span
   and fee income per unit of liquidity, in 24-hour runs so that calm and wild stretches stay
   together. The window's average trend is removed, so the forecast has no view on direction.
@@ -153,7 +172,10 @@ the tests all load the same compiled module.
 
 ## Limits
 
-- Positions are passive: no rebalancing, no compounding, no transaction or entry swap costs.
+- The entry swap is not charged. Rebalancing happens at candle closes, so a 5-minute candle is the
+  finest reaction time, and the forecast is for a passive position only.
+- Suggested strategies come from 70 fixed setups over one period of one pool. The unseen third is a
+  check against fitting the past, not a guarantee.
 - Meteora DLMM is modelled as a uniform range. Curve and bid-ask shapes are not modelled.
 - Past liquidity is inferred from trades at up to 30 sampled days and smoothed. Single samples are
   noisy, which is why every backtest prints the result at half and at double the liquidity.

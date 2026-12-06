@@ -1,4 +1,5 @@
 // Router, the pool screener and the tokenized-stock view.
+import { renderHome } from "./home.js";
 import { renderPool } from "./pool.js";
 import type { Pool, Status, StockAsset } from "../lib/types.js";
 import { $, api, app, esc, feeCell, flags, message, MODEL, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
@@ -35,7 +36,7 @@ async function renderPools() {
   const opt = (list: [string, string][], cur: string) => list.map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`).join("");
   app.innerHTML = `
     <section class="page-head">
-      <span class="eyebrow">tooLPin</span>
+      <span class="eyebrow">All pools</span>
       <h1>Every Solana pool, <span>seen as an LP position.</span></h1>
       <p>Screen pools across every Solana DEX CoinGecko tracks, then open one for its data, a range backtest and a forecast. Information only: nothing here trades.</p>
     </section>
@@ -129,12 +130,13 @@ async function renderStocks() {
 function route() {
   const [, view, arg] = location.hash.split("/");
   document.querySelectorAll(".tabs a").forEach((a) => a.toggleAttribute("aria-current", false));
-  const tab = document.querySelector(`.tabs a[data-view="${view === "stocks" ? "stocks" : view === "pool" ? "" : "pools"}"]`);
+  const tab = document.querySelector(`.tabs a[data-view="${view === "stocks" || view === "pools" ? view : view === "pool" ? "" : "home"}"]`);
   if (tab) tab.setAttribute("aria-current", "page");
   window.scrollTo(0, 0);
   if (view === "pool" && arg) renderPool(arg);
   else if (view === "stocks") renderStocks();
-  else renderPools();
+  else if (view === "pools") renderPools();
+  else renderHome();
 }
 window.addEventListener("hashchange", route);
 route();

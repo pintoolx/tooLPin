@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backtest, forecast, gbmInRangeProb, impliedLiquidity, inRangeShare, lvrRate, positionFor, positionValue, realizedVol, type Candle, type Trade } from "../lib/engine.js";
+import { backtest, baseShareAt, forecast, gbmInRangeProb, impliedLiquidity, inRangeShare, lvrRate, positionFor, positionValue, rangeAround, realizedVol, scan, type Candle, type Trade } from "../lib/engine.js";
 
 const near = (a: number, b: number, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} != ${b}`);
 const candle = (t: number, o: number, h: number, l: number, c: number, vol = 0, q = 1): Candle => [t, o, h, l, c, vol, q];
@@ -82,4 +82,67 @@ test("forecast is reproducible and reduces to fees when price never moves", () =
   assert.deepEqual(a.netVsHodl, b.netVsHodl);
   assert.equal(a.fan.length, 48);
   assert.ok(a.fan.at(-1)!.p5 <= a.fan.at(-1)!.p95);
+});
+
+// A price that sits at 100, jumps out of a 10% range to 130 and stays there.
+const jump = [100, 100, 100, 130, 130, 130, 130].map((p, i) => candle(i * 3600, p, p, p, p, 1e6));
+const ranged = { candles: jump, depositUsd: 1000, Pa: 100 / 1.1, Pb: 110, feeRate: 0.003 };
+
+test("a range can be placed for any asset split", () => {
+  const W = Math.log(1.21);
+  for (const r of [0, 0.25, 0.5, 0.75, 1]) {
+    const [Pa, Pb] = rangeAround(130, W, r);
+    near(baseShareAt(130, Pa, Pb), r);
+    near(Math.log(Pb / Pa), W);
+  }
+  near(rangeAround(130, W, 0.5)[0], 130 / 1.1); // an even split centres the range in log price
+});
+
+test("rebalancing on exit moves the range, keeps the value and earns again", () => {
+  const poolL = 9 * positionFor(1000, 100, ranged.Pa, ranged.Pb).L;
+  const passive = backtest({ ...ranged, poolL });
+  const moved = backtest({ ...ranged, poolL, strategy: { trigger: "exit" } });
+  assert.equal(passive.rebalances, 0);
+  assert.equal(moved.rebalances, 1);
+  near(moved.ranges[1][1], 130 / 1.1); near(moved.ranges[1][2], 130 * 1.1);
+  // The move neither creates nor destroys value: what is missing is the price impact of the swap.
+  near(moved.series[3][1] + moved.costsUsd, passive.series[3][1]);
+  assert.ok(moved.costsUsd > 0 && moved.costsUsd < 5);
+  near(passive.feesUsd, 3 * 1e6 * 0.003 * 0.1); // three candles in range, then nothing
+  assert.ok(moved.feesUsd > passive.feesUsd + 3 * 250);
+  // Waiting two hours outside the range delays the move by two candles.
+  assert.equal(backtest({ ...ranged, poolL, strategy: { trigger: "exit", waitHours: 2 } }).ranges[1][0], 5 * 3600);
+});
+
+test("a rebalance pays for what it swaps, and nothing when it keeps its tokens", () => {
+  const deep = { ...ranged, poolL: 1e15 }; // deep enough that price impact vanishes
+  const before = backtest(deep).series[3][1]; // out above the range: all in the quote token
+  const swapped = backtest({ ...deep, strategy: { trigger: "exit", swapCost: 0.01 } });
+  near(swapped.costsUsd, before * 0.5 * 0.01, 1e-6); // half the value is swapped back into the base token
+  const kept = backtest({ ...deep, strategy: { trigger: "exit", baseShare: "keep", swapCost: 0.01 } });
+  assert.equal(kept.costsUsd, 0);
+  near(kept.ranges[1][2], 130); // all quote, so the new range sits just below the price
+  const thin = backtest({ ...ranged, poolL: 100, strategy: { trigger: "exit" } });
+  assert.ok(thin.costsUsd > 0); // against a shallow pool the swap itself moves the price
+});
+
+test("reinvested fees earn fees, and value is conserved", () => {
+  const flat = Array.from({ length: 200 }, (_, i) => candle(i * 3600, 100, 100, 100, 100, 1e6));
+  const args = { candles: flat, depositUsd: 1000, Pa: 100 / 1.1, Pb: 110, feeRate: 0.003, poolL: 99 * positionFor(1000, 100, 100 / 1.1, 110).L };
+  const held = backtest(args), folded = backtest({ ...args, strategy: { compoundHours: 24, swapCost: 0.01 } });
+  near(held.feesUsd, 200 * 1e6 * 0.003 * 0.01);
+  assert.ok(folded.feesUsd > held.feesUsd * 1.5);
+  assert.equal(folded.reinvestments, 8);
+  near(folded.costsUsd, 0); // an even split needs no swap
+  near(folded.netPnlUsd, folded.feesUsd, 1e-9 * folded.feesUsd + 1e-6);
+  near(folded.ilUsd, 0, 1e-6);
+});
+
+test("the strategy scan ranks on one period and reports the other", () => {
+  const wave = Array.from({ length: 300 }, (_, i) => { const c = 100 * Math.exp(0.08 * Math.sin(i / 9)); return candle(i * 3600, c, c * 1.005, c * 0.995, c, 1e5); });
+  const rows = scan({ candles: wave, depositUsd: 1000, feeRate: 0.003, poolL: 1e6 }, [{ width: 0.02, strategy: {} }, { width: 0.02, strategy: { trigger: "exit" } }, { width: Infinity, strategy: {} }]);
+  assert.equal(rows.length, 3);
+  assert.ok(rows[0].seen.netVsHodl >= rows[1].seen.netVsHodl && rows[1].seen.netVsHodl >= rows[2].seen.netVsHodl);
+  near(rows[0].seen.days + rows[0].unseen.days, 300 / 24, 1e-9);
+  assert.ok(rows.find((r) => r.strategy.trigger === "exit")!.unseen.rebalances > 0);
 });

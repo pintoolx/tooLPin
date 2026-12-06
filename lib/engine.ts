@@ -60,49 +60,139 @@ export function poolLAt(poolL: PoolL, candles: Candle[], i: number): number {
   return v;
 }
 
+/** How a position is managed after entry. Leave it out for a passive position. */
+export interface Strategy {
+  /** When the range is moved: never, once the price has closed outside it for `waitHours`, or every `everyHours`. */
+  trigger?: "never" | "exit" | "schedule";
+  waitHours?: number;
+  everyHours?: number;
+  /**
+   * Share of the position's value held in the base token right after a move. The range keeps its
+   * width and is placed to match: 0.5 centres it on the price. "keep" places it around what the
+   * position already holds, so nothing is swapped.
+   */
+  baseShare?: number | "keep";
+  /** Earned fees are added to the position every this many hours and at every move. 0 holds them aside in USD. */
+  compoundHours?: number;
+  /** Cost of a swap as a fraction of the amount swapped (fee plus slippage). Price impact against the pool's own liquidity is added on top. */
+  swapCost?: number;
+  /** Network cost of one rebalance or one reinvestment, in USD. */
+  txCostUsd?: number;
+}
+
+/** Share of a position's value held in the base token at price P. */
+export function baseShareAt(P: number, Pa: number, Pb: number) {
+  const u = unitAmounts(P, Pa, Pb);
+  return (u.x * P) / (u.x * P + u.y);
+}
+
+/** The range of log-width W around price P whose value is share `r` in the base token. */
+export function rangeAround(P: number, W: number, r: number): [Pa: number, Pb: number] {
+  const k = Math.exp(-W / 2);
+  // With u = sqrt(Pa / P), base value is proportional to 1 - k / u and quote value to 1 - u; solve the share for u.
+  const u = r <= 0 ? k : r >= 1 ? 1 : (2 * r - 1 + Math.sqrt((1 - 2 * r) ** 2 + 4 * r * (1 - r) * k)) / (2 * r);
+  return [P * u * u, P * u * u * Math.exp(W)];
+}
+
 /**
- * Replays a passive (never rebalanced) range position over candles.
- * Fees per candle = pool volume x feeRate x lpShare x in-range share x L / (poolL + L),
- * claimed in USD and not compounded.
+ * Replays a range position over candles, passive unless a strategy is given.
+ * Fees per candle = pool volume x feeRate x lpShare x in-range share x L / (poolL + L), in USD.
+ * A strategy acts at each candle's close: it may move the range, swapping to the chosen asset
+ * split, and may add the fees to the position. Fees are assumed to arrive half in each token.
  */
-export function backtest({ candles, depositUsd, Pa, Pb, feeRate, lpShare = 1, poolL, entryIndex = 0 }: PositionInput & { entryIndex?: number }) {
+export function backtest({ candles, depositUsd, Pa, Pb, feeRate, lpShare = 1, poolL, entryIndex = 0, strategy = {} }: PositionInput & { entryIndex?: number; strategy?: Strategy }) {
   if (!(depositUsd > 0)) throw new Error("Deposit must be greater than zero.");
   if (!(feeRate >= 0 && feeRate < 1)) throw new Error("Fee rate must be between 0 and 1.");
+  const { trigger = "never", waitHours = 0, everyHours = 0, baseShare = 0.5, compoundHours = 0, swapCost = 0, txCostUsd = 0 } = strategy;
+  if (trigger === "schedule" && !(everyHours > 0)) throw new Error("A scheduled rebalance needs an interval greater than zero.");
+  if (!(waitHours >= 0) || !(compoundHours >= 0)) throw new Error("Hours must not be negative.");
+  if (baseShare !== "keep" && !(baseShare >= 0 && baseShare <= 1)) throw new Error("The base token's share must be between 0 and 1.");
+  if (!(swapCost >= 0 && swapCost < 1) || !(txCostUsd >= 0)) throw new Error("Costs must not be negative.");
   const first = candles[entryIndex];
   if (!first) throw new Error("No candle at the chosen start.");
   const P0 = first[1], q0 = first[6];
-  const { L, x0, y0 } = positionFor(depositUsd / q0, P0, Pa, Pb);
-  const series: [t: number, positionUsd: number, hodlUsd: number, feesUsd: number, close: number][] = [];
-  let fees = 0, inRange = 0, peak = depositUsd, maxDrawdown = 0, n = 0;
+  const entry = positionFor(depositUsd / q0, P0, Pa, Pb), { x0, y0 } = entry;
+  // A range with a bound at zero or infinity has no width to carry over, so it is never moved.
+  const W = Math.log(Pb / Pa), movable = trigger !== "never" && Number.isFinite(W);
+  const series: [t: number, positionUsd: number, hodlUsd: number, unclaimedFeesUsd: number, close: number][] = [];
+  const ranges: [t: number, Pa: number, Pb: number][] = [[first[0], Pa, Pb]];
+  let L = entry.L, earned = 0, pending = 0, costs = 0, rebalances = 0, reinvestments = 0;
+  let lastMove = first[0], lastFold = first[0], outSince: number | null = null;
+  let inRange = 0, peak = depositUsd, maxDrawdown = 0, n = 0;
   for (let i = entryIndex; i < candles.length; i++) {
     const [t, , h, l, c, vol, q] = candles[i];
     const Lp = poolLAt(poolL, candles, i);
     if (!(Lp > 0)) throw new Error("Pool liquidity must be greater than zero.");
     const share = inRangeShare(l, h, Pa, Pb);
-    fees += vol * feeRate * lpShare * share * (L / (Lp + L));
+    const fee = vol * feeRate * lpShare * share * (L / (Lp + L));
+    earned += fee; pending += fee;
     inRange += share; n++;
+
+    outSince = c < Pa || c > Pb ? outSince ?? t : null;
+    const move = movable && (trigger === "exit" ? outSince !== null && t - outSince >= waitHours * 3600 : t - lastMove >= everyHours * 3600);
+    const fold = compoundHours > 0 && (move || t - lastFold >= compoundHours * 3600);
+    if ((move || fold) && L > 0) {
+      const V = positionValue(L, c, Pa, Pb), add = fold ? pending / q : 0;
+      const held = baseShareAt(c, Pa, Pb), have = (held * V + 0.5 * add) / (V + add);
+      const want = !move ? held : baseShare === "keep" ? have : baseShare;
+      const swap = Math.abs(want - have) * (V + add);
+      // Price impact of a swap of `swap` quote tokens against liquidity Lp: swap / (Lp * sqrt(P)).
+      const cost = swap * Math.min(1, swapCost + swap / (Lp * Math.sqrt(c))) + txCostUsd / q;
+      // A reinvestment that would cost more than it adds waits for more fees.
+      if (move || add > cost) {
+        if (move) { [Pa, Pb] = rangeAround(c, W, want); ranges.push([t, Pa, Pb]); rebalances++; lastMove = t; outSince = null; }
+        if (fold) { pending = 0; lastFold = t; if (!move) reinvestments++; }
+        L = positionFor(Math.max(0, V + add - cost), c, Pa, Pb).L;
+        costs += cost * q;
+      }
+    }
+
     const pos = positionValue(L, c, Pa, Pb) * q;
     const hodl = (x0 * c + y0) * q;
-    const equity = pos + fees;
+    const equity = pos + pending;
     peak = Math.max(peak, equity);
     maxDrawdown = Math.max(maxDrawdown, 1 - equity / peak);
-    series.push([t, pos, hodl, fees, c]);
+    series.push([t, pos, hodl, pending, c]);
   }
   const last = series[series.length - 1];
   const seconds = Math.max(candles[candles.length - 1][0] - first[0], 1) + (candles[1] ? candles[1][0] - candles[0][0] : 0);
   return {
-    L, x0, y0, P0, series,
-    feesUsd: fees,
+    L: entry.L, x0, y0, P0, series, ranges, rebalances, reinvestments,
+    /** All fees earned, whether still held aside or already added to the position. */
+    feesUsd: earned,
+    costsUsd: costs,
     positionUsd: last[1],
     hodlUsd: last[2],
-    ilUsd: last[1] - last[2],
-    netVsHodlUsd: last[1] + fees - last[2],
-    netPnlUsd: last[1] + fees - depositUsd,
+    /** Everything that is neither fees nor costs: the price effect, realised wherever the range was moved. */
+    ilUsd: last[1] - last[2] - (earned - pending) + costs,
+    netVsHodlUsd: last[1] + pending - last[2],
+    netPnlUsd: last[1] + pending - depositUsd,
     timeInRange: inRange / n,
-    feeApr: (fees / depositUsd) * (YEAR / seconds),
+    feeApr: (earned / depositUsd) * (YEAR / seconds),
     maxDrawdown,
     days: seconds / 86400,
   };
+}
+
+export interface Candidate { /** Distance to each bound as a fraction of the entry price; Infinity is full range. */ width: number; strategy: Strategy }
+
+/**
+ * Ranks candidate setups on the first `split` share of the candles and reports how each did on
+ * the rest, which played no part in the ranking: the second figure is the honest one.
+ * Results are fractions of the deposit. Each period starts a fresh position at its own first price.
+ */
+export function scan(input: Omit<PositionInput, "Pa" | "Pb">, candidates: Candidate[], split = 2 / 3) {
+  const cut = Math.floor(input.candles.length * split);
+  if (cut < 2 || input.candles.length - cut < 2) throw new Error("Not enough candles to split into two periods.");
+  const { poolL } = input, perCandle = Array.isArray(poolL) && typeof poolL[0] === "number";
+  const part = (from: number, to?: number) => ({ ...input, candles: input.candles.slice(from, to), poolL: perCandle ? (poolL as number[]).slice(from, to) : poolL });
+  const run = (period: ReturnType<typeof part>, { width, strategy }: Candidate) => {
+    const P0 = period.candles[0][1], full = width === Infinity;
+    const r = backtest({ ...period, Pa: full ? 0 : P0 / (1 + width), Pb: full ? Infinity : P0 * (1 + width), strategy });
+    return { netVsHodl: r.netVsHodlUsd / input.depositUsd, fees: r.feesUsd / input.depositUsd, costs: r.costsUsd / input.depositUsd, rebalances: r.rebalances, timeInRange: r.timeInRange, days: r.days };
+  };
+  const seen = part(0, cut), unseen = part(cut);
+  return candidates.map((c) => ({ ...c, seen: run(seen, c), unseen: run(unseen, c) })).sort((a, b) => b.seen.netVsHodl - a.seen.netVsHodl);
 }
 
 /**

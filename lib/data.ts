@@ -3,7 +3,7 @@
 import { cg, HttpError, usage } from "./cg.js";
 import { chainInfo } from "./chain.js";
 import { impliedLiquidity, type Candle, type Trade } from "./engine.js";
-import type { CandlesResponse, ChainInfo, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, Status, StockAsset, StockPool, StockRef, Token, TokenHealth } from "./types.js";
+import type { CandlesResponse, ChainInfo, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool } from "./types.js";
 import { venueStats } from "./venue.js";
 
 const NET = "/onchain/networks/solana";
@@ -241,6 +241,30 @@ export async function liquidityHistory(address: string, days: string | number = 
 
 // Wrapped and bridged tokens are hedged with perpetuals on the asset they track. Add ids as they come up.
 const UNDERLYING: Record<string, string> = { "wrapped-solana": "solana", "ethereum-wormhole": "ethereum", weth: "ethereum", "coinbase-wrapped-btc": "bitcoin", "wrapped-btc-wormhole": "bitcoin", "wrapped-bitcoin": "bitcoin", "omnibridge-bridged-zcash-solana": "zcash" };
+
+/** The 100 busiest listed pools holding at least $100K, tagged by category, for the overview page. */
+export async function top(): Promise<{ pools: TopPool[] }> {
+  const [stockMints, pages] = await Promise.all([
+    rwaMints().catch(() => new Map<string, StockRef>()),
+    Promise.all([1, 2, 3, 4, 5].map((n) => cg(`/onchain/pools/megafilter?networks=solana&include=base_token,quote_token,dex&sort=h24_volume_usd_desc&reserve_in_usd_min=100000&checks=on_coingecko&page=${n}`, 120))),
+  ]);
+  // Ranks shift between the page requests, so a pool can come back twice.
+  const seen = new Set<string>();
+  const pools = pages.flatMap((json) => { const included = index(json); return (json.data ?? []).map((d: any) => mapPool(d, included)); })
+    .filter((p: PoolMarket) => !seen.has(p.address) && seen.add(p.address));
+  const major = (t: Token) => ["solana", "ethereum", "bitcoin"].includes(UNDERLYING[t.coinId ?? ""]);
+  const dollar = (usd: number) => Math.abs(usd - 1) < 0.01;
+  const weekAgo = Date.now() - 7 * DAY * 1000;
+  // One on-chain lookup for all of them: public RPC endpoints reject bursts of parallel calls.
+  return { pools: (await withChain(pools)).map((p) => {
+    const tags: Tag[] = [];
+    if (stockMints.has(p.base.mint) || stockMints.has(p.quote.mint)) tags.push("stock");
+    else if (dollar(p.baseUsd) && dollar(p.quoteUsd)) tags.push("dollar");
+    else if ((major(p.base) || dollar(p.baseUsd)) && (major(p.quote) || dollar(p.quoteUsd))) tags.push("major");
+    if (p.createdAt && Date.parse(p.createdAt) > weekAgo) tags.push("new");
+    return { ...p, tags };
+  }) };
+}
 
 const perpOf = (d: any): Perp => ({ market: d.market, symbol: d.symbol, index: d.index, price: num(d.price), fundingPct: d.funding_rate ?? null, openInterestUsd: d.open_interest, volumeUsd: num(d.volume_24h), basisPct: d.basis ?? null });
 
