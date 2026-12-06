@@ -460,3 +460,18 @@ table.rules td, table.rules th { vertical-align: top; min-width: 150px; font-siz
 table.rules td:first-child { min-width: 130px; }
 h3.pair { margin: 24px 0 0; font-size: 16px; }
 #pr-pairs .table-wrap + h3.pair { margin-top: 28px; }
+
+/* My positions */
+.positions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 24px; }
+.position .panel-head { justify-content: flex-start; gap: 8px 12px; }
+.position .panel-head h2 { margin-right: auto; }
+#wallet-button { text-decoration: none; }
+#wallet-form { align-items: end; }
+.position .kv { grid-template-columns: max-content minmax(0, 1fr); }
+.position .kv dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.insights { list-style: none; margin: 16px 0; padding: 0; display: grid; gap: 8px; font-size: 14px; line-height: 1.5; }
+.insights li { padding: 8px 12px; border-left: 4px solid var(--good); background: #fff; border-radius: 4px; }
+.insights li.warn { border-color: #c77700; }
+.insights li.bad { border-color: var(--bad); }
+.stat.warn .value { color: var(--bad); }
+#wallet-picks button img { vertical-align: middle; margin-right: 6px; }

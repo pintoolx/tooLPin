@@ -21,6 +21,8 @@ async function api(path: string, q: Record<string, string>) {
   if (path === "/api/stocks") return data.stocks();
   if (path === "/api/status") return { ...(await data.status()), analyst: enabled() };
   if (path === "/api/protocols") return data.venueVolumes();
+  const w = path.match(/^\/api\/wallet\/([^/]+)$/);
+  if (w) { if (!data.isAddress(w[1])) throw new HttpError(400, "Not a Solana address."); return data.wallet(w[1]); }
   const m = path.match(/^\/api\/pool\/([^/]+)(?:\/(candles|liquidity|peers|risk|compare))?$/);
   if (!m) throw new HttpError(404, "Unknown API route.");
   if (!data.isAddress(m[1])) throw new HttpError(400, "Not a Solana address.");

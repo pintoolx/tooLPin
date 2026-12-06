@@ -35,6 +35,17 @@ venue's own figure, and whether the pool is idle: fees under 0.5% a year on its 
 grade F when one fails. Every scale is fixed and printed under the
 grade with the figures behind it; pools with under 14 days of history are not rated.
 
+**My positions.** Connect a Solana wallet (any Wallet Standard wallet: Phantom, Solflare,
+Backpack and others) or paste any address to see its LP positions on Orca Whirlpool, Raydium CLMM,
+Byreal, PancakeSwap v3, Meteora DLMM, Meteora DAMM v2, and LP tokens of Raydium CPMM, Raydium AMM v4
+and PumpSwap. Each position is valued at the pool's on-chain price with CoinGecko's token prices, and
+gets: whether it is in range, its share of the liquidity at the price and the fees that share earns
+a day at today's volume, the expected loss to arbitrage a day at the pool's 30-day volatility
+(loss-versus-rebalancing), the chance the price is inside the range in 7 days, the pool's rating,
+and the best-rated listed pool for the same pair when it is rated higher. One click backtests the
+position's own range over the last 30 days. Connecting only reads the address: no signature, no
+transaction, and nothing about the wallet is stored on the server.
+
 **Protocols.** Where LPs are paid, venue by venue, with Raydium and Meteora opening into their
 products: pools, TVL, volume, LP fees, the cut of the fee LPs keep as read on chain, fee yield,
 fees per $1 lost and the spread of ratings. Thirty days of volume per venue from CoinGecko's
@@ -169,6 +180,14 @@ cannot say:
 - **Active liquidity and price.** Decoded for tick-based pools. A decoder is only trusted when the
   account's two mints match CoinGecko's tokens and its price is within 3% of CoinGecko's; otherwise
   the on-chain figures are withheld and the page says so.
+- **Wallet positions.** `getTokenAccountsByOwner` (SPL Token and Token-2022) finds position NFTs;
+  each is looked up at its program address `["position", mint]` under Orca, Raydium CLMM, Byreal,
+  PancakeSwap v3 and Meteora DAMM v2. Meteora DLMM positions are found with `getProgramAccounts`
+  on the owner field, and valued bin by bin from the pair's bin arrays. LP tokens are recognised by
+  their mint authority (Raydium's two authorities; a PumpSwap pool is its own LP mint's authority)
+  and valued against the pool's LP supply. Layouts were taken from each program's source and checked
+  on live accounts: LP-token positions came within 0.5% of the same share of CoinGecko's TVL, and
+  every decoded pool price within 0.2% of CoinGecko's.
 - **Validation.** `scripts/validate.ts` reads each pool's fee-growth counter twice and compares the
   true LP fee income in between with what the model predicts from CoinGecko trades.
 
@@ -293,7 +312,8 @@ lib/agent.ts        The analyst: tool definitions, the model loop, the check on 
 lib/rating.ts       Pool rating: the fixed scales and the measures behind each grade
 lib/protocols.ts    How each venue pays its LPs, from the protocols' documentation
 lib/cg.ts           CoinGecko client: disk cache, request de-duplication, backoff
-lib/chain.ts        Solana pool account decoders and the program registry
+lib/chain.ts        Solana pool account decoders, the program registry and program addresses
+lib/wallet.ts       A wallet's LP positions, read from position accounts and LP tokens
 lib/venue.ts        Venue APIs, used only to cross-check
 lib/data.ts         What the UI asks for, assembled from the three above
 lib/engine.ts       LP maths: positions, backtest, forecast, implied liquidity

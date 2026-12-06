@@ -3,7 +3,8 @@ import { renderAnalyst } from "./analyst.js";
 import { renderProtocols } from "./protocols.js";
 import { renderHome } from "./home.js";
 import { renderPool } from "./pool.js";
-import type { Pool, PoolRisk, Status, StockAsset } from "../lib/types.js";
+import { paintButton, renderWallet } from "./wallet.js";
+import type { Pool, PoolRisk, StockAsset } from "../lib/types.js";
 import { ratingCell } from "./rating.js";
 import { $, api, app, esc, feeCell, flags, message, MODEL, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
 
@@ -134,10 +135,11 @@ async function renderStocks() {
 function route() {
   const [, view, arg] = location.hash.split("?")[0].split("/"); // a pool link may carry backtest settings after "?"
   document.querySelectorAll(".tabs a").forEach((a) => a.toggleAttribute("aria-current", false));
-  const tab = document.querySelector(`.tabs a[data-view="${view === "stocks" || view === "pools" || view === "analyst" || view === "protocols" ? view : view === "pool" ? "" : "home"}"]`);
+  const tab = document.querySelector(`.tabs a[data-view="${view === "stocks" || view === "pools" || view === "analyst" || view === "protocols" ? view : view === "pool" || view === "wallet" ? "" : "home"}"]`);
   if (tab) tab.setAttribute("aria-current", "page");
   window.scrollTo(0, 0);
   if (view === "pool" && arg) renderPool(arg);
+  else if (view === "wallet") renderWallet(arg);
   else if (view === "stocks") renderStocks();
   else if (view === "pools") renderPools();
   else if (view === "analyst") renderAnalyst();
@@ -146,4 +148,4 @@ function route() {
 }
 window.addEventListener("hashchange", route);
 route();
-api<Status>("/api/status").then((s) => { $("usage").textContent = `CoinGecko credits used: ${s.used.toLocaleString("en-US")} of ${s.monthlyCredit.toLocaleString("en-US")}`; }).catch(() => {});
+paintButton();

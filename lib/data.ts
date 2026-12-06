@@ -3,11 +3,12 @@
 import { readFile, statfs, writeFile } from "node:fs/promises";
 import { cg, DIR, HttpError, usage } from "./cg.js";
 import { chainInfo } from "./chain.js";
-import { backtest, cleanVol, feesPerLoss, impliedLiquidity, robustVol, smoothed, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
+import { backtest, cleanVol, feesPerLoss, gbmInRangeProb, impliedLiquidity, lvrRate, robustVol, smoothed, unitAmounts, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
 import { compoundsItself } from "./protocols.js";
-import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats } from "./types.js";
+import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats, WalletPosition, WalletView } from "./types.js";
 import { busiestTenth, dailyVolume, grade, heldRange, IDLE_YIELD, markout, offPeg, overall, profitMeasure, regrade, type Check, type Dimension } from "./rating.js";
 import { venueStats } from "./venue.js";
+import { positions, type ChainPosition } from "./wallet.js";
 
 const NET = "/onchain/networks/solana";
 const DAY = 86400;
@@ -637,4 +638,67 @@ export async function venueVolumes(): Promise<{ series: VenueSeries[] }> {
   const series = rest.flatMap((r, i): VenueSeries[] => (r ? [{ id: ids[i], name: String(r[0].name), points: (r[1] as [number, string][]).map(([t, v]) => [t / 1000, Number(v) * (price.get(Math.floor(t / 86400e3)) ?? last)]) }] : []));
   volumesMemo = { at: Date.now(), series };
   return { series };
+}
+
+const RANK = "SABCDF";
+/**
+ * A wallet's LP positions, valued with CoinGecko's token prices, with what each earns and risks at today's volume
+ * and the pool's 30-day volatility. Pools without a rating are queued for one.
+ */
+export async function wallet(owner: string): Promise<WalletView> {
+  const { found, skipped } = await positions(owner);
+  const ids = [...new Set(found.map((f) => f.pool))], pools = new Map<string, Pool>();
+  for (let i = 0; i < ids.length; i += 30) {
+    const json = await cg(`${NET}/pools/multi/${ids.slice(i, i + 30).join(",")}?include=base_token,quote_token,dex`, 60);
+    const included = index(json);
+    for (const p of await withChain((json.data ?? []).map((d: any) => mapPool(d, included)))) pools.set(p.address, p);
+  }
+  refreshRisk([...pools.values()]);
+  const listed = await topPools().catch(() => [] as TopPool[]);
+  const vols = new Map(await Promise.all([...pools.keys()].map(async (a) => [a, await candles(a, "hour", "1", 30).then((c) => cleanVol(c.candles), () => null)] as const)));
+  const out: WalletPosition[] = [];
+  let empty = 0;
+  for (const f of found) {
+    const p = pools.get(f.pool);
+    if (!p) { skipped.push(`A ${f.venue} position in a pool CoinGecko does not list (${f.pool}).`); continue; }
+    const v = value(f, p, vols.get(p.address) ?? null);
+    if (!v) { skipped.push(`A ${f.venue} position in ${p.name}: its tokens do not match CoinGecko's.`); continue; }
+    if (v.valueUsd < 0.01) { empty++; continue; }
+    const risk = riskDone.get(p.address) ?? null, grade = risk?.rating?.overall;
+    const same = (q: Pool) => q.address !== p.address && new Set([q.base.mint, q.quote.mint, p.base.mint, p.quote.mint]).size === 2;
+    const best = listed.filter(same).map((q) => ({ q, g: riskDone.get(q.address)?.rating?.overall })).filter((x) => x.g && (!grade || RANK.indexOf(x.g) < RANK.indexOf(grade)))
+      .sort((a, b) => RANK.indexOf(a.g!) - RANK.indexOf(b.g!) || b.q.tvlUsd - a.q.tvlUsd)[0];
+    out.push({ ...v, risk: risk && brief(risk), better: best && grade ? { address: best.q.address, name: best.q.name, venue: best.q.chain.venue ?? best.q.dex.name, grade: best.g! } : null });
+  }
+  if (empty) skipped.push(`${empty} empty position${empty > 1 ? "s" : ""} (no liquidity left).`);
+  return { owner, positions: out, skipped };
+}
+
+/** One position in the pool's own terms (quote per base, as CoinGecko lists it), valued and costed. */
+export function value(f: ChainPosition, p: Pool, vol: number | null): Omit<WalletPosition, "risk" | "better"> | null {
+  const forward = f.mintA === p.base.mint && f.mintB === p.quote.mint;
+  if (!forward && !(f.mintA === p.quote.mint && f.mintB === p.base.mint)) return null;
+  const [decA, decB] = forward ? [p.base.decimals, p.quote.decimals] : [p.quote.decimals, p.base.decimals];
+  if (decA == null || decB == null) return null;
+  const scale = 10 ** (decA - decB), turn = (x: number) => (forward ? x * scale : 1 / (x * scale));
+  const price = turn(f.price);
+  const [lower, upper] = f.lower == null || f.upper == null ? [null, null] : forward ? [turn(f.lower), turn(f.upper)] : [turn(f.upper), turn(f.lower)];
+  const Pa = lower ?? 0, Pb = upper ?? Infinity, inRange = price >= Pa && price <= Pb;
+  let base: number, quote: number;
+  if (f.amounts) {
+    const a = Number(f.amounts[0]) / 10 ** decA, b = Number(f.amounts[1]) / 10 ** decB;
+    [base, quote] = forward ? [a, b] : [b, a];
+  } else {
+    // Raw liquidity becomes liquidity in whole tokens by the mean of the two decimal shifts, whichever way the pair is read.
+    const L = (f.liquidity ?? 0) / 10 ** ((decA + decB) / 2), u = unitAmounts(price, Pa, Pb);
+    [base, quote] = [L * u.x, L * u.y];
+  }
+  const valueUsd = base * p.baseUsd + quote * p.quoteUsd;
+  const share = !inRange ? 0 : f.share ?? (f.poolLiquidity ? Math.min(1, (f.liquidity ?? 0) / f.poolLiquidity) : null);
+  const feesPerDayUsd = !inRange ? 0 : share == null || p.chain.feeRate == null ? null : share * (p.volumeUsd.h24 ?? 0) * p.chain.feeRate * (p.chain.lpShare ?? 1);
+  return {
+    id: f.id, venue: f.venue, kind: p.chain.kind, pool: p, lower, upper, price, base, quote, valueUsd, inRange, share, feesPerDayUsd,
+    lvrPerDayUsd: vol == null ? null : (lvrRate(price, Pa, Pb, vol) * valueUsd) / 365,
+    stay7d: vol == null ? null : gbmInRangeProb(price, Pa, Pb, vol, 7 / 365), vol,
+  };
 }

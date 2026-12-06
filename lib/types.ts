@@ -51,6 +51,35 @@ export interface Pool extends PoolMarket { chain: ChainInfo; feeApr24h: number |
 /** Overview categories: SOL / BTC / ETH pairs, pairs of two dollar-priced tokens, tokenized stocks and RWA, pools under a week old. */
 export type Tag = "major" | "dollar" | "stock" | "new";
 export interface TopPool extends Pool { tags: Tag[] }
+
+/** One LP position a wallet holds, valued at today's on-chain price. Prices are quote per base, as CoinGecko lists the pool. */
+export interface WalletPosition {
+  /** Position account, or the LP token mint for pools that issue LP tokens. */
+  id: string;
+  venue: string;
+  kind: PoolKind;
+  pool: Pool;
+  /** Price bounds; null for a full-range position. */
+  lower: number | null;
+  upper: number | null;
+  price: number;
+  base: number;
+  quote: number;
+  valueUsd: number;
+  inRange: boolean;
+  /** Share of the liquidity at the current price: what part of each trade's LP fee this position takes. */
+  share: number | null;
+  feesPerDayUsd: number | null;
+  /** Expected loss to arbitrage per day at the pool's 30-day volatility (loss-versus-rebalancing), while in range. */
+  lvrPerDayUsd: number | null;
+  /** Chance the price is inside the range in 7 days, from the 30-day volatility. */
+  stay7d: number | null;
+  vol: number | null;
+  risk: PoolRisk | null;
+  /** The best-rated listed pool for the same two tokens, when it is rated above this one. */
+  better: { address: string; name: string; venue: string; grade: string } | null;
+}
+export interface WalletView { owner: string; positions: WalletPosition[]; /** Positions found but not shown, and why. */ skipped: string[] }
 /**
  * What liquidity at the price earned in fees per dollar it lost to arbitrage, over up to 90 days.
  * `feesPerLoss` is null when it cannot be worked out; `why` then says so.

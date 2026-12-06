@@ -2,11 +2,13 @@
 // active liquidity - straight from the pool account. Every decoded pool is checked
 // against CoinGecko (same two mints, price within 3%) before its numbers are trusted.
 
-const RPC = () => process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com";
-const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+import { createHash } from "node:crypto";
 import type { ChainInfo, PoolKind, PoolMarket } from "./types.js";
 
-interface Account { owner: string; data: Buffer }
+const RPC = () => process.env.SOLANA_RPC_URL || "https://api.mainnet-beta.solana.com";
+const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+export interface Account { owner: string; data: Buffer }
 /** What a decoder reads from a pool account. Mints, when present, are checked against CoinGecko. */
 interface Decoded {
   feeRate: number | null; lpShare: number | null; note?: string; unverified?: boolean;
@@ -17,7 +19,7 @@ interface Program { venue: string; kind: PoolKind; why?: string; config?: (d: Bu
 
 const cache = new Map<string, { at: number; value: Account | null }>();
 
-function b58(bytes: Uint8Array) {
+export function b58(bytes: Uint8Array) {
   let n = 0n;
   for (const b of bytes) n = (n << 8n) | BigInt(b);
   let s = "";
@@ -25,8 +27,38 @@ function b58(bytes: Uint8Array) {
   for (const b of bytes) { if (b !== 0) break; s = "1" + s; }
   return s;
 }
-const u128 = (d: Buffer, o: number) => d.readBigUInt64LE(o) | (d.readBigUInt64LE(o + 8) << 64n);
-const key = (d: Buffer, o: number) => b58(d.subarray(o, o + 32));
+export const u128 = (d: Buffer, o: number) => d.readBigUInt64LE(o) | (d.readBigUInt64LE(o + 8) << 64n);
+export const key = (d: Buffer, o: number) => b58(d.subarray(o, o + 32));
+
+export function unb58(s: string): Buffer {
+  let n = 0n;
+  for (const c of s) { const v = ALPHABET.indexOf(c); if (v < 0) throw new Error(`Not base58: ${s}`); n = n * 58n + BigInt(v); }
+  const out: number[] = [];
+  while (n > 0n) { out.unshift(Number(n & 255n)); n >>= 8n; }
+  for (const c of s) { if (c !== "1") break; out.unshift(0); }
+  return Buffer.from(out);
+}
+
+// ed25519 field: a program address must not be a point on the curve.
+const FP = 2n ** 255n - 19n;
+const powmod = (b: bigint, e: bigint) => { let r = 1n; b %= FP; for (; e > 0n; e >>= 1n, b = (b * b) % FP) if (e & 1n) r = (r * b) % FP; return r; };
+const ED_D = (((-121665n * powmod(121666n, FP - 2n)) % FP) + FP) % FP;
+function onCurve(bytes: Buffer) {
+  const y = BigInt("0x" + Buffer.from(bytes).reverse().toString("hex")) & ((1n << 255n) - 1n);
+  const y2 = (y * y) % FP, u = (y2 - 1n + FP) % FP, v = (ED_D * y2 + 1n) % FP;
+  const x2 = (u * powmod(v, FP - 2n)) % FP;
+  return x2 === 0n || powmod(x2, (FP - 1n) / 2n) === 1n; // x^2 = u/v must have a root
+}
+
+/** Solana's findProgramAddress: the first bump, from 255 down, whose hash is off the curve. */
+export function pda(seeds: (string | Buffer)[], program: string): string {
+  const parts = seeds.map((s) => (typeof s === "string" ? Buffer.from(s) : s));
+  for (let bump = 255; bump >= 0; bump--) {
+    const h = createHash("sha256").update(Buffer.concat([...parts, Buffer.from([bump]), unb58(program), Buffer.from("ProgramDerivedAddress")])).digest();
+    if (!onCurve(h)) return b58(h);
+  }
+  throw new Error("No program address found");
+}
 
 /** Accounts by address (owner + data), cached for a minute. Missing accounts are null. */
 export async function accounts(addresses: string[]): Promise<(Account | null)[]> {
@@ -34,17 +66,28 @@ export async function accounts(addresses: string[]): Promise<(Account | null)[]>
   const need = [...new Set(addresses)].filter((a) => !(cache.has(a) && now - cache.get(a)!.at < 60000));
   for (let i = 0; i < need.length; i += 100) {
     const chunk = need.slice(i, i + 100);
-    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [chunk, { encoding: "base64" }] });
-    let json: any;
-    for (let attempt = 0; ; attempt++) {
-      const res = await fetch(RPC(), { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(20000) });
-      json = await res.json().catch(() => ({}));
-      if (json.result || attempt === 2) { if (!json.result) throw new Error(json.error?.message || `HTTP ${res.status}`); break; }
-      await new Promise((r) => setTimeout(r, 800 * (attempt + 1))); // public RPC rate limit
-    }
-    json.result.value.forEach((v: any, j: number) => cache.set(chunk[j], { at: now, value: v && { owner: v.owner, data: Buffer.from(v.data[0], "base64") } }));
+    const result = await rpc("getMultipleAccounts", [chunk, { encoding: "base64" }]);
+    result.value.forEach((v: any, j: number) => cache.set(chunk[j], { at: now, value: v && { owner: v.owner, data: Buffer.from(v.data[0], "base64") } }));
   }
   return addresses.map((a) => cache.get(a)?.value ?? null);
+}
+
+/** One JSON-RPC call, retried twice on a rate limit or error. */
+export async function rpc(method: string, params: unknown[]): Promise<any> {
+  const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
+  for (let attempt = 0; ; attempt++) {
+    const res = await fetch(RPC(), { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(30000) });
+    const json: any = await res.json().catch(() => ({}));
+    if (json.result !== undefined) return json.result;
+    if (attempt === 2) throw new Error(json.error?.message || `HTTP ${res.status}`);
+    await new Promise((r) => setTimeout(r, 800 * (attempt + 1))); // public RPC rate limit
+  }
+}
+
+/** Accounts a program owns that match byte filters, e.g. [{ memcmp: { offset, bytes } }]. */
+export async function programAccounts(program: string, filters: object[]): Promise<{ address: string; account: Account }[]> {
+  const list = await rpc("getProgramAccounts", [program, { encoding: "base64", filters }]);
+  return list.map((x: any) => ({ address: x.pubkey, account: { owner: program, data: Buffer.from(x.account.data[0], "base64") } }));
 }
 
 // Raydium CLMM pool layout, shared by its forks (Byreal, PancakeSwap v3 on Solana).
