@@ -1,4 +1,5 @@
 // HTTP server: static UI from web/ and a small JSON API. The CoinGecko key stays here.
+import { gzipSync } from "node:zlib";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { readFile } from "node:fs/promises";
 import { extname, join, normalize, resolve } from "node:path";
@@ -26,7 +27,7 @@ async function api(path: string, q: Record<string, string>) {
   if (m[2] === "candles") return data.candles(m[1], q.tf, q.agg, q.days);
   if (m[2] === "liquidity") return data.liquidityHistory(m[1], q.days, q.fee);
   if (m[2] === "peers") return data.peers(m[1]);
-  if (m[2] === "risk") return data.risk(m[1]);
+  if (m[2] === "risk") return data.rated(m[1]);
   if (m[2] === "compare") {
     const n = (k: string, d: number) => (q[k] === undefined || q[k] === "" ? d : Number(q[k]));
     const depositUsd = n("deposit", 10000), days = n("days", 30), lower = n("lower", 0.9), upper = n("upper", 1.1), trigger = q.trigger ?? "never";
@@ -77,7 +78,11 @@ async function analyst(req: IncomingMessage, res: ServerResponse, q: Record<stri
 
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
-  const send = (status: number, type: string, body: string | Buffer, cache = "no-store") => { res.writeHead(status, { "content-type": type, "cache-control": cache }); res.end(body); };
+  const send = (status: number, type: string, body: string | Buffer, cache = "no-store") => {
+    const zip = body.length > 1024 && !type.startsWith("font/") && /\bgzip\b/.test(String(req.headers["accept-encoding"]));
+    res.writeHead(status, { "content-type": type, "cache-control": cache, ...(zip ? { "content-encoding": "gzip", vary: "accept-encoding" } : {}) });
+    res.end(zip ? gzipSync(body) : body);
+  };
   try {
     if (req.method !== "GET") return send(405, "text/plain", "Method not allowed");
     if (url.pathname === "/api/analyst") return await analyst(req, res, Object.fromEntries(url.searchParams));

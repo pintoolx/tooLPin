@@ -1,8 +1,8 @@
 // Pool rating: a safety gate and four graded questions an LP asks before depositing.
 // Every scale is fixed in advance, never relative to the other pools on a page, so a grade means the same
-// thing tomorrow. Nothing is averaged: the overall grade is the second-weakest of the four, held to one
-// letter above the weakest. One soft spot is forgiven; a serious one is not, because a strong fee yield
-// does not pay back a price that leaves every range.
+// thing tomorrow. The overall grade is the average of the four, held to two letters above the weakest:
+// strengths can make up for a soft spot, not for a serious one, because a strong fee yield does not pay
+// back a price that leaves every range.
 
 import type { Candle } from "./engine.js";
 import { positionFor, positionValue } from "./engine.js";
@@ -12,16 +12,19 @@ export const GRADES: readonly Grade[] = ["S", "A", "B", "C", "D", "F"];
 
 /**
  * One fixed scale per measure: the cut-offs for S, A, B, C and D. Anything past the last one is F.
- * Where a measure has a break-even point (fees equal to the loss, a fee that survives the next five minutes),
- * B starts there.
+ * Anchors: fees per $1 lost reaches A at break-even ($1.00); the busiest tenth of days is S at twice an even
+ * share (20%); volatility is S where a +/-10% range is two typical weekly moves wide (35% a year); the fee
+ * kept reaches B where the fee just covers what the next five minutes take back.
+ * The cut-offs are judgements, set in December 2026 with the measured spread in view so that S is within reach
+ * on every measure; they stay fixed after that.
  */
 export const SCALES = {
-  feesPerLoss: { name: "Fees earned per $1 lost to arbitrage, 90 days", cuts: [2, 1.5, 1, 0.7, 0.4], higher: true, unit: "usd" },
-  feeYield: { name: "Fee yield over 30 days, yearly rate", cuts: [0.15, 0.08, 0.04, 0.02, 0.005], higher: true, unit: "pct" },
-  busiestTenth: { name: "Share of 90-day volume traded on the busiest tenth of days", cuts: [0.15, 0.22, 0.3, 0.4, 0.55], higher: false, unit: "pct" },
-  volatility: { name: "Price volatility over 90 days, yearly rate", cuts: [0.1, 0.3, 0.6, 0.9, 1.3], higher: false, unit: "pct" },
+  feesPerLoss: { name: "Fees earned per $1 lost to arbitrage, 90 days", cuts: [1.25, 1, 0.8, 0.65, 0.45], higher: true, unit: "usd" },
+  feeYield: { name: "Fee yield over 30 days, yearly rate", cuts: [0.1, 0.05, 0.025, 0.01, 0.005], higher: true, unit: "pct" },
+  busiestTenth: { name: "Share of 90-day volume traded on the busiest tenth of days", cuts: [0.2, 0.25, 0.3, 0.4, 0.55], higher: false, unit: "pct" },
+  volatility: { name: "Price volatility over 90 days, yearly rate", cuts: [0.35, 0.6, 0.8, 1.1, 1.6], higher: false, unit: "pct" },
   offPeg: { name: "Furthest the price sat from its 3-day norm for 3 hours", cuts: [0.001, 0.0025, 0.005, 0.01, 0.02], higher: false, unit: "pct2" },
-  feeKept: { name: "Share of the LP fee left 5 minutes after the trade", cuts: [0.5, 0.25, 0, -0.25, -0.5], higher: true, unit: "pct" },
+  feeKept: { name: "Share of the LP fee left 5 minutes after the trade", cuts: [0.4, 0.2, 0, -0.25, -0.5], higher: true, unit: "pct" },
 } as const;
 export type ScaleId = keyof typeof SCALES;
 
@@ -122,15 +125,26 @@ export function markout(trades: MarkedTrade[], later: (t: number) => number | nu
   return n ? { rate: sum / usd, trades: n, usd } : null;
 }
 
+/** Reads the grades again from the stored figures, so a rating worked out before a scale changed follows the scale. */
+export function regrade(r: Rating): Rating {
+  const dims = r.dims.map((d) => (d.grade && d.value != null ? { ...d, grade: grade(d.value, d.scale) } : d));
+  return { ...r, why: undefined, dims, ...overall(dims, r.gate, r.days) };
+}
+
+/** A grade's points, S 5 down to F 0, and the average of them that earns each overall grade (17, 14, 11, 8 and 5 of 20). */
+export const points = (g: Grade) => 5 - GRADES.indexOf(g);
+export const OVERALL_CUTS = [4.25, 3.5, 2.75, 2, 1.25];
+
 /**
- * Overall grade: the second-weakest graded dimension, but never more than one letter above the weakest.
- * At least three of the four must be graded.
+ * Overall grade: the average of the graded dimensions' points read off OVERALL_CUTS, but never more than
+ * two letters above the weakest. At least three of the four must be graded.
  */
 export function overall(dims: Dimension[], gate: Rating["gate"], days: number): Pick<Rating, "overall" | "weakest" | "provisional" | "why"> {
   if (days < 14) return { overall: null, weakest: null, provisional: false, why: "Not rated: under 14 days of history." };
   const graded = dims.filter((d) => d.grade);
   if (graded.length < 3) return { overall: null, weakest: null, provisional: false, why: "Not rated: fewer than three of the four dimensions could be measured." };
-  const [worst, next] = [...graded].sort((a, b) => GRADES.indexOf(b.grade!) - GRADES.indexOf(a.grade!));
-  const lifted = GRADES[Math.max(GRADES.indexOf(next.grade!), GRADES.indexOf(worst.grade!) - 1)];
+  const worst = graded.reduce((a, b) => (points(b.grade!) < points(a.grade!) ? b : a));
+  const average = graded.reduce((t, d) => t + points(d.grade!), 0) / graded.length, read = OVERALL_CUTS.findIndex((c) => average >= c);
+  const lifted = GRADES[Math.max(read < 0 ? 5 : read, GRADES.indexOf(worst.grade!) - 2)];
   return { overall: gate === "fail" ? "F" : lifted, weakest: gate === "fail" ? null : worst.id, provisional: days < 30, ...(gate === "fail" ? { why: "Capped at F: the pool fails a safety check." } : {}) };
 }

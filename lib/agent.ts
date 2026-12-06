@@ -59,7 +59,7 @@ const TOOLS: Record<string, Tool> = {
   list_pools: {
     spec: {
       name: "list_pools",
-      description: "Screen the 100 busiest listed Solana pools that are open to LPs. Returns up to 20 rows with venue, fee tier, TVL, 24h volume, 24h fees paid to LPs, fee yield and fees earned per $1 lost to arbitrage over 90 days. Start here.",
+      description: "Screen every listed Solana pool holding at least $100K (about 700) that are open to LPs. Returns up to 20 rows with venue, fee tier, TVL, 24h volume, 24h fees paid to LPs, fee yield and fees earned per $1 lost to arbitrage over 90 days. Start here.",
       input_schema: { type: "object", properties: {
         category: { type: "string", enum: ["any", "major", "dollar", "stock", "new"], description: "major: SOL, BTC or ETH against each other or a dollar token. dollar: two dollar-priced tokens. stock: tokenized stocks and other real-world assets. new: under a week old." },
         sort: { type: "string", enum: ["lp_fees", "fee_yield", "fees_per_1usd_lost", "tvl"] },
@@ -93,7 +93,7 @@ const TOOLS: Record<string, Tool> = {
     busy: () => "Reading pool facts",
     async run(i) {
       const a = address(i);
-      const [p, risk, { candles: hourly }] = await Promise.all([data.pool(a), data.risk(a), data.candles(a, "hour", "1", 30)]);
+      const [p, risk, { candles: hourly }] = await Promise.all([data.pool(a), data.rated(a), data.candles(a, "hour", "1", 30)]);
       const c = p.chain, L = p.liquidity.onchain ?? p.liquidity.reserves ?? p.liquidity.implied?.L ?? p.liquidity.depth?.liquidity ?? null;
       const vol = realizedVol(hourly), v = p.venue;
       const move = L == null ? null : L * Math.sqrt(p.price) * (Math.sqrt(1.01) - 1) * p.quoteUsd;
@@ -280,7 +280,7 @@ How to work
 - Between tool calls you may write one short sentence on what you are about to check and why. No figures in it.
 
 What the numbers mean
-- rating: tooLPin's own grades, S best to F worst, each read off a fixed scale: profit (did fees pay for the risk), income (do fees arrive steadily), price (how hard the price works against a position), flow (who trades against the pool, from trades marked five minutes later). The overall grade is the second-weakest of the four, never more than one letter above the weakest; a failed safety check caps it at F. It is an opinion from the last 90 days. Use the grades to choose what to test, and say which dimension holds a pool back.
+- rating: tooLPin's own grades, S best to F worst, each read off a fixed scale: profit (did fees pay for the risk), income (do fees arrive steadily), price (how hard the price works against a position), flow (who trades against the pool, from trades marked five minutes later). The overall grade comes from the four grades' points (S 5 down to F 0; a total of 17 of 20 is S, 14 A, 11 B, 8 C, 5 D), never more than two letters above the weakest; a failed safety check caps it at F. It is an opinion from the last 90 days. Use the grades to choose what to test, and say which dimension holds a pool back.
 - fees_compound_in_pool: true where the venue adds swap fees to the pool's reserves, so they compound without a transaction; the backtest does this by itself there.
 - fees_per_1usd_lost_90d: dollars of fees earned for each dollar lost to arbitrage (loss-versus-rebalancing) by liquidity at the price. Above 1 means LPs were paid for the risk they carried. It is the main measure of pool quality; it is not available for pegged pairs.
 - fee_yield figures are pool-wide averages from a single day, as a yearly rate. They are not what one range earns and they swing from week to week.

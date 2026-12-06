@@ -1,6 +1,6 @@
-// Overview: what deserves an LP's attention today, from the 100 busiest listed pools.
+// Overview: what deserves an LP's attention today, from the busiest listed pools.
 import type { Pool, PoolRisk, StockAsset, Tag, TopPool } from "../lib/types.js";
-import { badge, rank, summary } from "./rating.js";
+import { rank, ratingCell as cell } from "./rating.js";
 import { $, api, app, esc, feeCell, flags, message, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
 
 type Span = "h1" | "h6" | "h24";
@@ -16,7 +16,7 @@ export const feeYield = (p: Pool, w: Span = "h24") => (lpable(p) && p.tvlUsd > 0
 export const venue = (p: Pool) => p.chain.venue ?? p.dex.name;
 
 // The view's choices outlive a visit to a pool page.
-const view = { category: "all" as Category, span: "h24" as Span, sort: "fees" as SortKey, down: true, lpOnly: true };
+const view = { category: "all" as Category, span: "h24" as Span, sort: "fees" as SortKey, down: true, lpOnly: true, all: false };
 const WATCH_KEY = "toolpin.watch";
 function watched(): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem(WATCH_KEY) ?? "[]")); } catch { return new Set(); }
@@ -44,15 +44,16 @@ export async function renderHome() {
       <p>Where fees are being paid, which pools stand out, and what to check before providing liquidity. Open any pool for its data, a strategy backtest and a forecast. Information only: nothing here trades.</p>
     </section>
     <section class="summary" id="home-stats"></section>
-    <p class="muted" id="home-status" role="status">Loading the 100 busiest pools…</p>
+    <p class="muted" id="home-status" role="status">Loading pools…</p>
     <section class="boards" id="home-boards"></section>
     <section class="panel">
-      <div class="panel-head"><h2>The 100 busiest pools</h2>
+      <div class="panel-head"><h2 id="home-title">Listed pools holding at least $100K</h2>
         <div class="segmented range" role="group" aria-label="Window" id="home-span">${(Object.keys(HOURS) as Span[]).map((w) => `<button type="button" data-span="${w}" aria-pressed="${w === view.span}">${HOURS[w]}h</button>`).join("")}</div></div>
       <div class="chips" role="group" aria-label="Category" id="home-category">${CATEGORIES.map(([k, l]) => `<button type="button" data-category="${k}" aria-pressed="${k === view.category}">${l}</button>`).join("")}</div>
       <label class="field check"><input type="checkbox" id="home-lp"${view.lpOnly ? " checked" : ""}> Only pools open to LPs</label>
-      <div class="table-wrap"><table class="rows" id="home-table" aria-label="The 100 busiest pools"></table></div>
-      <p class="muted">Rating: S is best, F worst. Four grades (did fees pay for the risk, do they arrive steadily, how hard the price works against a position, who is trading) are each read off a fixed scale; the overall one is the second-weakest of them, never more than one letter above the weakest; hover a grade for the four, open the pool for the figures behind them. An opinion from the last 90 days, not advice.</p>
+      <div class="table-wrap"><table class="rows" id="home-table" aria-labelledby="home-title"></table></div>
+      <div class="actions" id="home-more"></div>
+      <p class="muted">Rating: S is best, F worst. Every pool in this table is rated in the background and again each day; any other pool is rated when its page is opened. Four grades (did fees pay for the risk, do they arrive steadily, how hard the price works against a position, who is trading) are each read off a fixed scale and worth points (S 5 down to F 0); the overall one comes from their total (17 of 20 is S, 14 A, 11 B, 8 C, 5 D), never more than two letters above the weakest; hover a grade for the four, open the pool for the figures behind them. An opinion from the last 90 days, not advice.</p>
       <p class="muted">Listed tokens only, at least $100K TVL, ranked from CoinGecko's 24-hour volume. LP fees are volume x fee tier x the share of the fee that goes to LPs, with the fee tier read from each pool's Solana account. Fee yield is those fees as a yearly rate on TVL: a pool-wide average over the chosen window, not a forecast and not what one range earns. Fees per $1 lost compares 90 days of those fees with what arbitrage took from liquidity at the price; the pool page shows how it is worked out. Click a column to sort. <a href="#/pools">Search every Solana pool</a></p>
     </section>`;
   const status = $("home-status"), table = $("home-table");
@@ -61,6 +62,7 @@ export async function renderHome() {
   catch (e) { status.textContent = `Could not load pools: ${message(e)}`; return; }
   if (!document.getElementById("home-table")) return; // the user has moved on
   status.textContent = "";
+  $("home-title").textContent = `${pools.length} listed pools holding at least $100K`;
 
   const open = pools.filter(lpable), sum = (list: Pool[], f: (p: Pool) => number) => list.reduce((t, p) => t + f(p), 0);
   const total = sum(open, lpFees), volume = sum(pools, (p) => p.volumeUsd.h24 ?? 0);
@@ -79,7 +81,7 @@ export async function renderHome() {
   /** Fees earned per dollar lost to arbitrage; the server works these out in the background, so some may be missing. */
   const paid = (p: Pool) => risk[p.address]?.feesPerLoss ?? null;
   const paidCell = (p: Pool) => { const r = risk[p.address]; return !lpable(p) ? "n/a" : !r ? `<span class="muted" title="Still being worked out">…</span>` : ok(r.feesPerLoss) ? `<span class="${r.feesPerLoss >= 1 ? "ok" : "bad"}">$${r.feesPerLoss.toFixed(2)}</span>` : `<span title="${esc(r.why ?? "")}">n/a</span>`; };
-  const ratingCell = (p: Pool) => { const r = risk[p.address]; return !lpable(p) ? "n/a" : !r ? `<span class="muted" title="Still being worked out">…</span>` : r.rating ? `${badge(r.rating.overall, summary(r.rating))}${r.rating.provisional ? `<span title="Provisional: under 30 days of history">*</span>` : ""}` : `<span title="${esc(r.why ?? "")}">n/a</span>`; };
+  const ratingCell = (p: Pool) => cell(risk[p.address], lpable(p), "Still being worked out");
   const done = open.filter((p) => risk[p.address]).length;
   $("home-boards").innerHTML =
     board("board-fees", "Most fees paid to LPs", boardRows([...open].sort(desc(lpFees)), (p) => usd(lpFees(p))), "Dollars paid to LPs in the last 24 hours.") +
@@ -105,7 +107,7 @@ export async function renderHome() {
       .sort((a, b) => ((value[view.sort](b) ?? -Infinity) - (value[view.sort](a) ?? -Infinity)) * (view.down ? 1 : -1));
     const span = `${HOURS[view.span]}h`;
     table.innerHTML = `<thead><tr><th class="num">#</th><th>Pool</th>${COLUMNS.map(([k, l]) => `<th class="num"${k === view.sort ? ` aria-sort="${view.down ? "descending" : "ascending"}"` : ""}><button type="button" data-sort="${k}">${l}${k === "volume" || k === "fees" || k === "yield" ? `, ${span}` : ""}</button></th>`).join("")}<th></th></tr></thead>
-      <tbody>${rows.map((p, i) => `<tr data-pool="${esc(p.address)}" tabindex="0">
+      <tbody>${rows.slice(0, view.all ? undefined : 100).map((p, i) => `<tr data-pool="${esc(p.address)}" tabindex="0">
         <td class="num">${i + 1}</td>
         <td><a href="#/pool/${esc(p.address)}"><strong>${esc(p.name)}</strong></a> <span class="chip">${esc(venue(p))}</span> ${p.chain.kind === "closed" ? `<span class="chip">not open to LPs</span>` : ""} ${flags(p)}</td>
         <td class="num">${ratingCell(p)}</td>
@@ -118,7 +120,9 @@ export async function renderHome() {
         <td class="num ${tone(p.change.h24)}">${ok(p.change.h24) ? signedPct(p.change.h24 / 100, 1) : "n/a"}</td>
         <td><button type="button" class="watch" data-watch="${esc(p.address)}" aria-pressed="${watch.has(p.address)}">${watch.has(p.address) ? "Watching" : "Watch"}</button></td>
       </tr>`).join("") || `<tr><td colspan="11" class="muted">${view.category === "watch" ? "Nothing on the watchlist yet. Press Watch on any row; the list is kept in this browser." : "No pool in this category right now."}</td></tr>`}</tbody>`;
+    $("home-more").innerHTML = rows.length > 100 ? `<button type="button" class="secondary">${view.all ? "Show the first 100" : `Show all ${rows.length} pools`}</button>` : "";
   };
+  $("home-more").onclick = () => { view.all = !view.all; draw(); };
   table.onclick = (e) => {
     const target = e.target as Element, sort = target.closest<HTMLElement>("[data-sort]"), watch = target.closest<HTMLElement>("[data-watch]"), row = target.closest<HTMLElement>("tr[data-pool]");
     if (sort) { const key = sort.dataset.sort as SortKey; view.down = view.sort === key ? !view.down : true; view.sort = key; draw(); }

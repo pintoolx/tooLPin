@@ -13,17 +13,19 @@ Built for the Superteam Earn track "Long Tail: Trading & Financial Markets with 
 
 ## What it does
 
-**Overview.** The 100 busiest listed pools, read for an LP: fees paid to LPs in the last day, where
+**Overview.** Every listed Solana pool holding at least $100K (about 680), read for an LP: fees paid to LPs in the last day, where
 they were paid, how much volume sits in venues that take no public liquidity, and four rankings
 (most fees to LPs, best paid for the risk, dollar pairs, tokenized stocks furthest from their
 reference). "Paid for the risk" is fees earned per $1 lost to arbitrage over 90 days, worked out
 for every pool on the page by a background run. The table sorts on any column, switches between
 1h, 6h and 24h windows, filters by category, and keeps a watchlist in the browser.
 
-**Rating.** Every open pool gets a letter, S (best) to F, for each of four questions an LP asks,
-and one overall: the second-weakest of the four, never more than one letter above the weakest. One
-soft spot is forgiven; a serious one is not, because a strong yield does not pay back a price
-that leaves every range. Profitability: fees earned per $1 lost to arbitrage (pegged pairs: fee yield).
+**Rating.** Every pool on the overview and every tokenized stock pool is rated in the background
+and again each day; any other pool is rated when its page is opened, and the grade is kept. A pool gets a letter, S (best) to F, for each of four questions an LP asks,
+and one overall. Each grade is worth points (S 5 down to F 0) and the overall grade is read from
+their total: 17 of 20 is S, 14 A, 11 B, 8 C, 5 D. It is never more than two letters above the
+weakest grade: strengths make up for a soft spot, not for a serious one, because a strong yield
+does not pay back a price that leaves every range. Profitability: fees earned per $1 lost to arbitrage (pegged pairs: fee yield).
 Income stability: how much of the volume came on the busiest tenth of days. Price risk: 90-day
 volatility (pegged pairs: the furthest the price sat from its norm for three hours). Flow quality:
 how much of the LP fee is left once each sampled trade is marked against the price five minutes
@@ -104,10 +106,13 @@ npm run validate          # checks the fee model against the chain, takes about 
 ```
 
 Keys stay on the server. The browser only ever talks to this server's `/api/*` routes.
-The first visit to the overview starts the background run behind the ratings: about 135 pages per
-pool the first time (some 12,000 calls in all, paced at roughly 400 a minute), then a few calls
-per pool on later runs because past windows are cached. `CG_DAILY_CALLS` caps what the server
-spends in a day. On a host, keep `cache/` on a persistent volume so a redeploy does not pay for
+The first visit to the overview starts the background run behind the ratings: up to about 100
+pages per pool the first time (some 60,000 calls for about 800 pools, three pools at a time, paced
+at roughly 400 calls a minute, so a few hours), then a few calls per pool each day because past
+windows are cached. Ratings are saved in `cache/ratings.json`, so a restart shows the last ones
+straight away. `CG_DAILY_CALLS` caps what the server spends in a day (default 40,000; the run
+picks up where it stopped). `RATINGS=off` skips the background run: pools are then rated only
+when their page is opened. On a host, keep `cache/` on a persistent volume so a redeploy does not pay for
 the first run again.
 Responses are cached on disk in `cache/`; closed candle and trade windows are cached for good, so a
 second backtest of the same pool costs no API calls.
@@ -118,7 +123,7 @@ CoinGecko is the data source for everything market-related. The app uses these P
 
 | Endpoint | Used for |
 | --- | --- |
-| `/onchain/pools/megafilter` | The overview's 100 busiest pools and the screener: pools on every Solana DEX, filtered and sorted server-side |
+| `/onchain/pools/megafilter` | The overview's listed pools holding at least $100K, and the screener: pools on every Solana DEX, filtered and sorted server-side |
 | `/onchain/search/pools` | Search by token, pair or pool address |
 | `/onchain/networks/solana/pools/{address}` | Pool page: price, TVL, volume by window, buy and sell volume, reserve composition |
 | `/onchain/networks/solana/pools/{address}/info` | Token health: holders, top-10 share, mint and freeze authority, GeckoTerminal score |
@@ -193,16 +198,20 @@ Where the plain model is known to be off, the app corrects it and says so:
 ## How the results are calculated
 
 - **Rating scales.** Fixed cut-offs for S, A, B, C, D (past the last is F), in
-  [lib/rating.ts](lib/rating.ts). Where a measure has a break-even point, B starts there.
+  [lib/rating.ts](lib/rating.ts). Anchors: fees per $1 lost reaches A at break-even; the busiest
+  tenth of days is S at twice an even share; volatility is S where a +/-10% range is two typical
+  weekly moves wide; the fee kept reaches B where the fee just covers what the next five minutes
+  take back. The cut-offs are judgements, set in December 2026 with the measured spread
+  in view so that S is within reach on every measure, and stay fixed after that.
 
   | Measure | S | A | B | C | D |
   | --- | --- | --- | --- | --- | --- |
-  | Fees per $1 lost to arbitrage, 90 days | 2.00 | 1.50 | 1.00 | 0.70 | 0.40 |
-  | Fee yield over 30 days, pegged pairs | 15% | 8% | 4% | 2% | 0.5% |
-  | Volume on the busiest tenth of days (at most) | 15% | 22% | 30% | 40% | 55% |
-  | Volatility over 90 days, yearly (at most) | 10% | 30% | 60% | 90% | 130% |
+  | Fees per $1 lost to arbitrage, 90 days | 1.25 | 1.00 | 0.80 | 0.65 | 0.45 |
+  | Fee yield over 30 days, pegged pairs | 10% | 5% | 2.5% | 1% | 0.5% |
+  | Volume on the busiest tenth of days (at most) | 20% | 25% | 30% | 40% | 55% |
+  | Volatility over 90 days, yearly (at most) | 35% | 60% | 80% | 110% | 160% |
   | Furthest from the 3-day norm for 3 hours, pegged pairs (at most) | 0.10% | 0.25% | 0.50% | 1% | 2% |
-  | Share of the LP fee left after 5 minutes | 50% | 25% | 0% | -25% | -50% |
+  | Share of the LP fee left after 5 minutes | 40% | 20% | 0% | -25% | -50% |
 
 - **Flow quality.** Up to 900 trades on each of 30 days are marked against the pool's own price
   five minutes later (median of three one-minute closes): a trader who bought at 101 from a pool
@@ -248,8 +257,8 @@ the tests all load the same compiled module.
   pool trades too rarely to sample past liquidity, today's liquidity is held through the period and
   the page says so.
 - A rating is an opinion formed from the last 90 days, not advice or a forecast. Its cut-offs are
-  judgements, printed with every grade. Of 89 rated pools on 2026-12-06, 1 was A overall, 12 B,
-  41 C, 26 D and 9 F, after a quarter in which prices fell sharply; no pool reached S. Markout uses sampled trades and one-minute candles, so it is an estimate.
+  judgements, printed with every grade. Of the first 196 pools rated on 2026-12-06, 5 were S overall,
+  19 A, 46 B, 62 C, 48 D and 13 F, after a quarter in which prices fell sharply. Markout uses sampled trades and one-minute candles, so it is an estimate.
 - The table of how venues pay LPs comes from their documentation as read in December 2026 and can
   go out of date; fee tier and LP share on a pool page are read from the pool's account instead.
   Opening costs are described, not charged, unless a figure is entered. DLMM's bin shapes (spot,

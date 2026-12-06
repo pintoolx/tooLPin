@@ -1,15 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { Candle } from "../lib/engine.js";
-import { busiestTenth, grade, heldRange, markout, offPeg, overall, type Dimension } from "../lib/rating.js";
+import { busiestTenth, grade, heldRange, markout, offPeg, overall, regrade, type Dimension } from "../lib/rating.js";
 
 const hourly = (closes: number[], volume = 1000): Candle[] => closes.map((c, i) => [i * 3600, c, c, c, c, volume, 1]);
 const near = (a: number, b: number, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not within ${tol} of ${b}`);
 
 test("a grade is read off a fixed scale, in the scale's own direction", () => {
-  assert.deepEqual([2.4, 2, 1.99, 1, 0.99, 0.4, 0.39].map((v) => grade(v, "feesPerLoss")), ["S", "S", "A", "B", "C", "D", "F"]);
-  assert.deepEqual([0.05, 0.1, 0.11, 0.6, 0.61, 1.3, 1.4].map((v) => grade(v, "volatility")), ["S", "S", "A", "B", "C", "D", "F"]);
-  assert.equal(grade(0, "feeKept"), "B"); // break-even is where B starts
+  assert.deepEqual([2.4, 1.25, 1.24, 0.8, 0.79, 0.45, 0.44].map((v) => grade(v, "feesPerLoss")), ["S", "S", "A", "B", "C", "D", "F"]);
+  assert.equal(grade(1, "feesPerLoss"), "A"); // fees equal to the loss is where A starts
+  assert.deepEqual([0.05, 0.35, 0.36, 0.8, 0.81, 1.6, 1.7].map((v) => grade(v, "volatility")), ["S", "S", "A", "B", "C", "D", "F"]);
+  assert.equal(grade(0, "feeKept"), "B"); // a fee that just covers the next five minutes is where B starts
 });
 
 test("busiest tenth: 10% when days are alike, most of it when one day paid", () => {
@@ -49,13 +50,21 @@ test("markout: liquidity gains when the price comes back after a trade and loses
   assert.equal(markout([buy], () => null), null);
 });
 
-test("overall: second-weakest, at most one letter above the weakest; F when the gate fails; none under 14 days", () => {
+test("overall: average of the grades' points, at most two letters above the weakest; F when the gate fails; none under 14 days", () => {
   const dim = (id: Dimension["id"], g: Dimension["grade"]): Dimension => ({ id, grade: g, scale: "feesPerLoss", value: 1, facts: [] });
+  const of = (...g: Dimension["grade"][]) => overall(g.map((x, i) => dim((["profit", "income", "price", "flow"] as const)[i], x)), "pass", 90).overall;
   const dims = [dim("profit", "A"), dim("income", "S"), dim("price", "D"), dim("flow", null)];
-  assert.deepEqual(overall(dims, "pass", 90), { overall: "C", weakest: "price", provisional: false }); // A is second-weakest, but D holds it to C
-  assert.equal(overall([dim("profit", "B"), dim("income", "B"), dim("price", "C"), dim("flow", "C")], "pass", 90).overall, "C");
-  assert.equal(overall([dim("profit", "B"), dim("income", "C"), dim("price", "B"), dim("flow", "A")], "pass", 90).overall, "B"); // one soft spot is forgiven
-  assert.equal(overall([dim("profit", "F"), dim("income", "B"), dim("price", "B"), dim("flow", "B")], "pass", 90).overall, "D"); // a serious one is not
+  assert.deepEqual(overall(dims, "pass", 90), { overall: "B", weakest: "price", provisional: false }); // 10 of 15 points
+  assert.equal(of("A", "A", "S", "A"), "S"); // 17 of 20
+  assert.equal(of("A", "B", "S", "A"), "A"); // 16 of 20
+  assert.equal(of("B", "B", "C", "C"), "C"); // 10 of 20
+  assert.equal(of("B", "C", "B", "A"), "B"); // 12 of 20: strengths make up for a soft spot
+  assert.equal(of("S", "S", "S", "C"), "A"); // 17 of 20 reads S, but C holds it to A
+  assert.equal(of("S", "S", "S", "F"), "C"); // a serious weakness is not made up for
+  assert.equal(of("D", "D", "F", "F"), "F"); // 2 of 20
+  // A stored rating follows the scale it is read against: $1.30 per $1 lost is S today whatever was stored.
+  const stored = { overall: "C" as const, weakest: "profit" as const, provisional: false, days: 90, gate: "pass" as const, checks: [], dims: [{ ...dim("profit", "C"), value: 1.3 }, { ...dim("income", "S"), value: 2 }, { ...dim("price", "S"), value: 2 }, dim("flow", null)] };
+  assert.deepEqual([regrade(stored).overall, regrade(stored).dims[0].grade, regrade(stored).dims[3].grade], ["S", "S", null]);
   assert.equal(overall(dims, "caution", 20).provisional, true);
   assert.equal(overall(dims, "fail", 90).overall, "F");
   assert.equal(overall(dims, "pass", 10).overall, null);

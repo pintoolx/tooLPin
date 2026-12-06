@@ -1,11 +1,12 @@
 // Everything the UI asks for, assembled from CoinGecko plus on-chain pool accounts.
 // CoinGecko responses are untyped JSON:API documents; they become typed shapes (lib/types.ts) here.
-import { cg, HttpError, usage } from "./cg.js";
+import { readFile, statfs, writeFile } from "node:fs/promises";
+import { cg, DIR, HttpError, usage } from "./cg.js";
 import { chainInfo } from "./chain.js";
 import { backtest, cleanVol, feesPerLoss, impliedLiquidity, robustVol, smoothed, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
 import { compoundsItself } from "./protocols.js";
 import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats } from "./types.js";
-import { busiestTenth, dailyVolume, grade, heldRange, markout, offPeg, overall, type Check, type Dimension } from "./rating.js";
+import { busiestTenth, dailyVolume, grade, heldRange, markout, offPeg, overall, regrade, type Check, type Dimension } from "./rating.js";
 import { venueStats } from "./venue.js";
 
 const NET = "/onchain/networks/solana";
@@ -70,7 +71,7 @@ async function withChain<T extends PoolMarket>(pools: T[]): Promise<(T & Pool)[]
 const SORTS = new Set(["h24_volume_usd_desc", "reserve_in_usd_desc", "h24_tx_count_desc", "pool_created_at_desc", "h6_trending", "h24_trending", "h24_price_change_percentage_desc", "h24_price_change_percentage_asc"]);
 
 /** Pool screener across every Solana DEX CoinGecko tracks; `q.q` switches to search. */
-export async function screener(q: Record<string, string | undefined>): Promise<{ pools: Pool[] }> {
+export async function screener(q: Record<string, string | undefined>): Promise<{ pools: Pool[]; risk: Record<string, PoolRisk> }> {
   let json;
   if (q.q) {
     json = await cg(`/onchain/search/pools?query=${encodeURIComponent(q.q.slice(0, 80))}&network=solana&include=base_token,quote_token,dex`, 120);
@@ -86,7 +87,8 @@ export async function screener(q: Record<string, string | undefined>): Promise<{
     json = await cg(`/onchain/pools/megafilter?${p}`, 60);
   }
   const included = index(json);
-  return { pools: await withChain((json.data ?? []).map((d: any) => mapPool(d, included))) };
+  const pools = await withChain((json.data ?? []).map((d: any) => mapPool(d, included)));
+  return { pools, risk: known(pools) };
 }
 
 function tokenHealth(item: any): TokenHealth {
@@ -400,35 +402,86 @@ export async function modelInputs(address: string, days: number, hourly = false)
   return { pool, candles: rows, poolL, feeRate: c.feeRate * feeModel(c, venue).k, lpShare: c.lpShare ?? 1, full: c.kind === "full" || c.kind === "unknown" };
 }
 
-const riskDone = new Map<string, PoolRisk>();
+// Ratings are kept beside the cache, so a restart shows the last ones while the next run works through the list.
+// ponytail: one JSON file; a table in a database once the history of a rating is wanted, or a second instance runs.
+const RATINGS = new URL("ratings.json", DIR);
+type Kept = PoolRisk & { at: number };
+const riskDone = new Map<string, Kept>(await readFile(RATINGS, "utf8")
+  .then((text) => (JSON.parse(text) as [string, Kept][]).map(([k, r]): [string, Kept] => [k, r.rating ? { ...r, rating: regrade(r.rating) } : { ...r, at: 0 }])).catch(() => []));
 /** A table needs the grades, not the reasoning behind them: that is loaded with the pool page. */
 const brief = (r: PoolRisk): PoolRisk => (r.rating ? { ...r, rating: { ...r.rating, checks: [], dims: r.rating.dims.map((x) => ({ ...x, facts: [] })) } } : r);
-let riskRun: Promise<void> | null = null, riskAt = 0;
+/** The ratings already worked out for these pools, for a table. */
+const known = (pools: { address: string }[]): Record<string, PoolRisk> => Object.fromEntries(pools.flatMap((p) => { const r = riskDone.get(p.address); return r ? [[p.address, brief(r)]] : []; }));
+let riskRun: Promise<void> | null = null, saving: Promise<void> = Promise.resolve();
+const queue = new Map<string, Pool>(), busy = new Set<string>();
+const keep = (address: string, r: PoolRisk, at = Date.now()) => {
+  riskDone.set(address, { ...r, at });
+  return (saving = saving.then(() => writeFile(RATINGS, JSON.stringify([...riskDone]))).catch(() => {}));
+};
 /**
- * Works through the overview's pools in the background, one at a time, at most once every six hours.
- * A pool's first run reads about 100 pages; the pause after it keeps the average near 400 calls a minute.
+ * Rates pools in the background, three at a time, in the order they were asked for; each is rated again a day
+ * later, which is often enough for grades that describe 90 days. A pool's first run reads about 100 pages; the
+ * pause after it keeps the run's average near 400 calls a minute. RATINGS=off skips the run.
  */
 function refreshRisk(pools: Pool[]) {
-  if (riskRun || Date.now() - riskAt < 6 * 3600e3) return;
-  riskRun = (async () => {
-    for (const p of pools) {
-      const before = usage.calls, started = Date.now();
-      riskDone.set(p.address, await risk(p.address, p).catch((e) => ({ feesPerLoss: null, days: 0, samples: 0, why: (e as Error).message.slice(0, 80) })));
-      await new Promise((r) => setTimeout(r, Math.max(0, (usage.calls - before) * 150 - (Date.now() - started))));
+  if (process.env.RATINGS === "off") return;
+  for (const p of pools) if (p.chain.kind !== "closed" && !busy.has(p.address) && Date.now() - (riskDone.get(p.address)?.at ?? 0) > DAY * 1000) queue.set(p.address, p);
+  if (riskRun || !queue.size) return;
+  const calls = usage.calls, started = Date.now();
+  riskRun = Promise.all([0, 1, 2].map(async () => {
+    for (let next; (next = queue.entries().next().value); ) {
+      const [address, p] = next;
+      queue.delete(address); busy.add(address);
+      // A run that fails (throttled, the day's allowance spent, CoinGecko down) keeps the rating the pool already had
+      // and is tried again half an hour later.
+      await risk(address, p).then((r) => keep(address, r),
+        (e) => keep(address, riskDone.get(address) ?? { feesPerLoss: null, days: 0, samples: 0, why: (e as Error).message.slice(0, 80) }, Date.now() - (DAY - 1800) * 1000));
+      busy.delete(address);
+      await new Promise((done) => setTimeout(done, Math.max(0, (usage.calls - calls) * 150 - (Date.now() - started))));
     }
-    riskAt = Date.now();
-  })().finally(() => { riskRun = null; });
+  })).then(() => {}).finally(() => { riskRun = null; });
+}
+
+/** A pool's rating: the kept one while it is under a day old, otherwise worked out now and kept, whatever the pool. */
+export async function rated(address: string): Promise<PoolRisk> {
+  const kept = riskDone.get(address);
+  if (kept?.rating && Date.now() - kept.at < DAY * 1000) return kept;
+  const r = await risk(address);
+  await keep(address, r);
+  return r;
 }
 
 // Wrapped and bridged tokens are hedged with perpetuals on the asset they track. Add ids as they come up.
 const UNDERLYING: Record<string, string> = { "wrapped-solana": "solana", "ethereum-wormhole": "ethereum", weth: "ethereum", "coinbase-wrapped-btc": "bitcoin", "wrapped-btc-wormhole": "bitcoin", "wrapped-bitcoin": "bitcoin", "omnibridge-bridged-zcash-solana": "zcash" };
 
-/** The 100 busiest listed pools holding at least $100K, tagged by category, for the overview page. */
+/** Serves the last result at once and loads a new one in the background once it is over `ttl` seconds old. */
+function stale<T>(ttl: number, load: () => Promise<T>): () => Promise<T> {
+  let value: T | undefined, at = 0, run: Promise<T> | null = null;
+  return () => {
+    if (!run && Date.now() - at > ttl * 1000) run = load().then((v) => { value = v; at = Date.now(); return v; }).finally(() => { run = null; });
+    if (value === undefined) return run!;
+    run?.catch(() => {}); // a failed refresh keeps the last list
+    return Promise.resolve(value);
+  };
+}
+
+/** Every listed pool holding at least $100K, busiest first, tagged by category, for the overview page. */
 export async function top(): Promise<{ pools: TopPool[]; risk: Record<string, PoolRisk> }> {
-  const [stockMints, pages] = await Promise.all([
-    rwaMints().catch(() => new Map<string, StockRef>()),
-    Promise.all([1, 2, 3, 4, 5].map((n) => cg(`/onchain/pools/megafilter?networks=solana&include=base_token,quote_token,dex&sort=h24_volume_usd_desc&reserve_in_usd_min=100000&checks=on_coingecko&page=${n}`, 120))),
-  ]);
+  const pools = await topPools();
+  return { pools, risk: known(pools) };
+}
+// Some 36 list pages and an on-chain lookup take several seconds, so only the first visitor after a start waits for them.
+const topPools = stale(60, async (): Promise<TopPool[]> => {
+  const [stockMints, pages] = await Promise.all([rwaMints().catch(() => new Map<string, StockRef>()), (async () => {
+    // About 35 pages in December 2026. ponytail: stops at 60 pages (1,200 pools); the list is a quarter of an hour old at most.
+    const all: any[] = [];
+    for (let n = 1; n <= 60; n += 6) {
+      const batch = await Promise.all(Array.from({ length: 6 }, (_, i) => cg(`/onchain/pools/megafilter?networks=solana&include=base_token,quote_token,dex&sort=h24_volume_usd_desc&reserve_in_usd_min=100000&checks=on_coingecko&page=${n + i}`, 900)));
+      all.push(...batch);
+      if (batch.some((json) => (json.data ?? []).length < 20)) break;
+    }
+    return all;
+  })()]);
   // Ranks shift between the page requests, so a pool can come back twice.
   const seen = new Set<string>();
   const pools = pages.flatMap((json) => { const included = index(json); return (json.data ?? []).map((d: any) => mapPool(d, included)); })
@@ -438,16 +491,16 @@ export async function top(): Promise<{ pools: TopPool[]; risk: Record<string, Po
   const weekAgo = Date.now() - 7 * DAY * 1000;
   // One on-chain lookup for all of them: public RPC endpoints reject bursts of parallel calls.
   const withFees = await withChain(pools);
-  refreshRisk(withFees.filter((p) => p.chain.kind !== "closed"));
-  return { risk: Object.fromEntries(withFees.flatMap((p) => { const r = riskDone.get(p.address); return r ? [[p.address, brief(r)]] : []; })), pools: withFees.map((p) => {
+  refreshRisk(withFees);
+  return withFees.map((p) => {
     const tags: Tag[] = [];
     if (stockMints.has(p.base.mint) || stockMints.has(p.quote.mint)) tags.push("stock");
     else if (dollar(p.baseUsd) && dollar(p.quoteUsd)) tags.push("dollar");
     else if ((major(p.base) || dollar(p.baseUsd)) && (major(p.quote) || dollar(p.quoteUsd))) tags.push("major");
     if (p.createdAt && Date.parse(p.createdAt) > weekAgo) tags.push("new");
     return { ...p, tags };
-  }) };
-}
+  });
+});
 
 const perpOf = (d: any): Perp => ({ market: d.market, symbol: d.symbol, index: d.index, price: num(d.price), fundingPct: d.funding_rate ?? null, openInterestUsd: d.open_interest, volumeUsd: num(d.volume_24h), basisPct: d.basis ?? null });
 
@@ -467,7 +520,7 @@ export async function peers(address: string): Promise<Peers> {
   const pools = await withChain(same);
   return {
     base: p.base.symbol, hedgeId, pools,
-    risk: Object.fromEntries(pools.flatMap((x) => { const r = riskDone.get(x.address); return r ? [[x.address, brief(r)]] : []; })),
+    risk: known(pools),
     perps: (perps as any[]).filter((d) => d.open_interest > 0 && d.funding_rate != null).slice(0, 5).map(perpOf),
   };
 }
@@ -497,7 +550,7 @@ async function rwaAssets(): Promise<RwaAsset[]> {
 }
 
 /** Tokenized stocks, ETFs and commodities with LP-able Solana pools, priced against their perp index. */
-export async function stocks(): Promise<{ assets: StockAsset[] }> {
+export async function stocks(): Promise<{ assets: StockAsset[]; risk: Record<string, PoolRisk> }> {
   const assets = (await rwaAssets()).filter((a) => a.solana.length);
   const ids = assets.map((a) => a.id);
   const perps = new Map<string, Perp>();
@@ -524,16 +577,18 @@ export async function stocks(): Promise<{ assets: StockAsset[] }> {
   }));
   // One on-chain lookup for every pool: public RPC endpoints reject bursts of parallel calls.
   const enriched = await withChain(out.flatMap((a) => a.pools));
+  refreshRisk(enriched);
   let at = 0;
   const done: StockAsset[] = out.map((a) => ({ ...a, pools: a.pools.map(() => enriched[at++]) }));
   const volume = (a: StockAsset) => a.pools.reduce((s, p) => s + p.volumeUsd.h24, 0);
-  return { assets: done.filter((a) => a.pools.length).sort((x, y) => volume(y) - volume(x)) };
+  return { assets: done.filter((a) => a.pools.length).sort((x, y) => volume(y) - volume(x)), risk: known(enriched) };
 }
 
 /** API key usage, for the status line. */
 export async function status(): Promise<Status> {
   const k = await cg("/key", 60);
-  return { plan: k.plan, monthlyCredit: k.monthly_call_credit, used: k.current_total_monthly_calls, remaining: k.current_remaining_monthly_calls, session: usage };
+  const disk = await statfs(DIR).catch(() => null);
+  return { plan: k.plan, monthlyCredit: k.monthly_call_credit, used: k.current_total_monthly_calls, remaining: k.current_remaining_monthly_calls, session: usage, rated: riskDone.size, cacheFreeMb: disk ? Math.round((disk.bavail * disk.bsize) / 1e6) : null };
 }
 
 /**

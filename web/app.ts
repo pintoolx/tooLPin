@@ -3,13 +3,15 @@ import { renderAnalyst } from "./analyst.js";
 import { renderProtocols } from "./protocols.js";
 import { renderHome } from "./home.js";
 import { renderPool } from "./pool.js";
-import type { Pool, Status, StockAsset } from "../lib/types.js";
+import type { Pool, PoolRisk, Status, StockAsset } from "../lib/types.js";
+import { ratingCell } from "./rating.js";
 import { $, api, app, esc, feeCell, flags, message, MODEL, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
 
-function poolRow(p: Pool, extra = "") {
+function poolRow(p: Pool, risk: PoolRisk | undefined, pending: string, extra = "") {
   const turnover = p.tvlUsd > 0 ? p.volumeUsd.h24 / p.tvlUsd : null;
   return `<tr data-pool="${esc(p.address)}" tabindex="0">
     <td><a href="#/pool/${esc(p.address)}"><strong>${esc(p.name)}</strong></a> <span class="chip">${esc(p.chain.venue ?? p.dex.name)}</span> ${flags(p)}</td>
+    <td class="num">${ratingCell(risk, p.chain.kind !== "closed", pending)}</td>
     <td>${MODEL[p.chain.kind]}</td>
     <td class="num">${feeCell(p.chain)}</td>
     <td class="num">${usd(p.tvlUsd)}</td>
@@ -20,7 +22,7 @@ function poolRow(p: Pool, extra = "") {
   </tr>`;
 }
 
-const POOL_HEAD = (last: string) => `<thead><tr><th>Pool</th><th>LP model</th><th class="num">Fee tier</th><th class="num">TVL</th><th class="num">24h volume</th><th class="num">Turnover</th><th class="num">Fee APR, 24h</th><th class="num">${last}</th></tr></thead>`;
+const POOL_HEAD = (last: string) => `<thead><tr><th>Pool</th><th class="num">Rating</th><th>LP model</th><th class="num">Fee tier</th><th class="num">TVL</th><th class="num">24h volume</th><th class="num">Turnover</th><th class="num">Fee APR, 24h</th><th class="num">${last}</th></tr></thead>`;
 const APR_NOTE = `Fee APR is the pool-wide average over the last 24 hours: volume x fee tier x LP share / TVL, annualised. One day is not a forecast, and a concentrated position earns more or less than the average depending on its range. Fee tiers are read from each pool's Solana account, as CoinGecko does not carry them; an asterisk marks a tier that is assumed or not cross-checked.`;
 
 function openRows(root: HTMLElement) {
@@ -55,7 +57,7 @@ async function renderPools() {
       <p class="muted" id="pools-status" role="status">Loading pools…</p>
       <div class="table-wrap"><table class="rows" id="pools-table" aria-label="Pools"></table></div>
       <div class="pager"><button class="secondary" id="prev" type="button">Previous</button><span class="muted" id="page"></span><button class="secondary" id="next" type="button">Next</button></div>
-      <p class="muted">${APR_NOTE} Unlisted tokens are hidden by default because spoofed symbols and dead pools report inflated TVL.</p>
+      <p class="muted">${APR_NOTE} Unlisted tokens are hidden by default because spoofed symbols and dead pools report inflated TVL. Rating: listed pools holding at least $100K and tokenized stock pools are rated in the background; any other pool is rated when its page is opened, and the grade then shows here.</p>
     </section>`;
   const form = $<HTMLFormElement>("filters"), table = $("pools-table"), status = $("pools-status");
   let timer: ReturnType<typeof setTimeout> | undefined, seq = 0;
@@ -64,9 +66,9 @@ async function renderPools() {
     status.textContent = "Loading pools…";
     const p = new URLSearchParams({ ...state, page: String(state.page), listed: state.listed ? "1" : "0" });
     try {
-      const { pools } = await api<{ pools: Pool[] }>(`/api/pools?${p}`);
+      const { pools, risk } = await api<{ pools: Pool[]; risk: Record<string, PoolRisk> }>(`/api/pools?${p}`);
       if (mine !== seq) return; // a newer request is on its way
-      table.innerHTML = POOL_HEAD("24h price") + `<tbody>${pools.map((x) => poolRow(x)).join("")}</tbody>`;
+      table.innerHTML = POOL_HEAD("24h price") + `<tbody>${pools.map((x) => poolRow(x, risk[x.address], "Not rated yet: open the pool and it is rated on the spot")).join("")}</tbody>`;
       openRows(table);
       status.textContent = pools.length ? (state.q ? `${pools.length} search results. Filters other than search are ignored while searching.` : "") : "No pools match these filters.";
       $("page").textContent = state.q ? "" : `Page ${state.page}`;
@@ -102,7 +104,7 @@ async function renderStocks() {
     </section>`;
   const status = $("stocks-status");
   try {
-    const { assets } = await api<{ assets: StockAsset[] }>("/api/stocks");
+    const { assets, risk } = await api<{ assets: StockAsset[]; risk: Record<string, PoolRisk> }>("/api/stocks");
     const pools = assets.flatMap((a) => a.pools), open = pools.filter((p) => p.chain.kind !== "closed");
     const stat = (label: string, value: string | number, sub = "", cls = "") => `<div class="stat ${cls}"><span class="eyebrow">${label}</span><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
     $("stock-summary").innerHTML =
@@ -122,7 +124,7 @@ async function renderStocks() {
             <span>Tokenized 24h volume <strong>${usd(a.volumeUsd)}</strong></span>
           </div>
         </summary>
-        <div class="table-wrap"><table class="rows">${POOL_HEAD("Premium")}<tbody>${a.pools.map((p) => poolRow(p, `<td class="num ${tone(p.premium)}">${signedPct(p.premium)}</td>`)).join("")}</tbody></table></div>
+        <div class="table-wrap"><table class="rows">${POOL_HEAD("Premium")}<tbody>${a.pools.map((p) => poolRow(p, risk[p.address], "Being rated in the background; open the pool to rate it now", `<td class="num ${tone(p.premium)}">${signedPct(p.premium)}</td>`)).join("")}</tbody></table></div>
       </details>`).join("");
     openRows($("stock-list"));
     status.textContent = s.open ? "" : "The US market is closed: premiums below include whatever has happened since the last close.";

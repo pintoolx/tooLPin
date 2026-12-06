@@ -20,10 +20,10 @@ export async function renderProtocols() {
       <h1>Same pair, <span>different deal.</span></h1>
       <p>Each Solana venue pays its LPs differently: a different cut of the swap fee, fees that compound or wait to be claimed, rewards for different positions. This page puts them on one scale, worked out the same way for every venue from CoinGecko's data and each pool's Solana account.</p>
     </section>
-    <p class="muted" id="pr-status" role="status">Loading the 100 busiest pools…</p>
+    <p class="muted" id="pr-status" role="status">Loading pools…</p>
     <section class="panel"><span class="eyebrow">Today</span><h2>Where LPs are being paid</h2>
       <div class="table-wrap"><table class="rows" id="pr-table" aria-label="LP fees by protocol"></table></div>
-      <p class="muted">From the 100 busiest listed pools, last 24 hours. <strong>LP fees</strong>: volume x fee tier x the share of the fee that goes to LPs, the last two read from each pool's account. <strong>LPs' cut</strong>: that share as found on chain, lowest to highest. <strong>Fee yield</strong>: LP fees as a yearly rate on TVL, median pool. <strong>Fees per $1 lost</strong>: fees earned for each $1 lost to arbitrage over 90 days, median of the pools where it can be measured. <strong>Ratings</strong>: how many pools hold each overall grade.</p>
+      <p class="muted">From every listed pool holding at least $100K, last 24 hours. <strong>LP fees</strong>: volume x fee tier x the share of the fee that goes to LPs, the last two read from each pool's account. <strong>LPs' cut</strong>: that share as found on chain, lowest to highest. <strong>Fee yield</strong>: LP fees as a yearly rate on TVL, median pool. <strong>Fees per $1 lost</strong>: fees earned for each $1 lost to arbitrage over 90 days, median of the pools where it can be measured. <strong>Ratings</strong>: how many pools hold each overall grade.</p>
     </section>
     <section class="panel"><span class="eyebrow">Thirty days</span><h2>Volume by venue</h2>
       <p class="muted" id="pr-chart-note">Loading CoinGecko's exchange volume…</p><div class="chart tall"><canvas id="pr-chart"></canvas></div></section>
@@ -34,12 +34,12 @@ export async function renderProtocols() {
       <p class="muted">From each protocol's own documentation, read in December 2026; linked names open it. Where a pool's account states its fee and LP share, the pool page uses that reading instead. The APR each venue shows on its own site is not comparable with another's: Raydium annualises fees over in-range TVL, Meteora shows 24-hour fees over TVL without annualising, Byreal adds incentives in. The yields on this site are computed one way for all of them.</p>
     </section>
     <section class="panel"><span class="eyebrow">Side by side</span><h2>The same pair on several venues</h2><div id="pr-pairs"><p class="muted">Loading…</p></div>
-      <p class="muted">Pairs among the 100 busiest pools that trade on at least two venues. Open a pool and use "Run this position on every venue" to replay one position across them.</p></section>`;
+      <p class="muted">Pairs among those pools that trade on at least two venues. Open a pool and use "Run this position on every venue" to replay one position across them.</p></section>`;
 
   api<{ series: VenueSeries[] }>("/api/protocols").then(({ series }) => {
     const el = document.getElementById("pr-chart");
     if (!el) return;
-    $("pr-chart-note").textContent = "Daily volume of each venue as CoinGecko's exchange pages report it, converted from BTC at each day's price. It covers every pool on the venue, not only the 100 above.";
+    $("pr-chart-note").textContent = "Daily volume of each venue as CoinGecko's exchange pages report it, converted from BTC at each day's price. It covers every pool on the venue, not only those counted above.";
     Chart.defaults.font.family = '"Space Grotesk", Inter, system-ui, sans-serif';
     Chart.getChart(el)?.destroy();
     new Chart(el, {

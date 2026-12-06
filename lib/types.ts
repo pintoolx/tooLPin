@@ -113,4 +113,4 @@ export interface StockAsset {
   referenceSource: string;
   pools: StockPool[];
 }
-export interface Status { plan: string; monthlyCredit: number; used: number; remaining: number; session: { calls: number; cacheHits: number }; /** Whether this server has an Anthropic key, so the analyst can run. */ analyst?: boolean }
+export interface Status { plan: string; monthlyCredit: number; used: number; remaining: number; session: { calls: number; cacheHits: number }; /** Pools with a kept rating, and room left for the cache. */ rated?: number; cacheFreeMb?: number | null; /** Whether this server has an Anthropic key, so the analyst can run. */ analyst?: boolean }
