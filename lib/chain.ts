@@ -72,15 +72,15 @@ export async function accounts(addresses: string[]): Promise<(Account | null)[]>
   return addresses.map((a) => cache.get(a)?.value ?? null);
 }
 
-/** One JSON-RPC call, retried twice on a rate limit or error. */
+/** One JSON-RPC call, retried four times on a rate limit or error, waiting 1, 2, 4 and 8 seconds. */
 export async function rpc(method: string, params: unknown[]): Promise<any> {
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method, params });
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(RPC(), { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(30000) });
+    const res = await fetch(RPC(), { method: "POST", headers: { "content-type": "application/json" }, body, signal: AbortSignal.timeout(30000) }).catch((e: Error) => ({ status: 0, json: async () => ({ error: { message: e.message } }) }));
     const json: any = await res.json().catch(() => ({}));
     if (json.result !== undefined) return json.result;
-    if (attempt === 2) throw new Error(json.error?.message || `HTTP ${res.status}`);
-    await new Promise((r) => setTimeout(r, 800 * (attempt + 1))); // public RPC rate limit
+    if (attempt === 4) throw new Error(json.error?.message || `HTTP ${res.status}`);
+    await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt)); // public RPC rate limits: per IP, and per method
   }
 }
 

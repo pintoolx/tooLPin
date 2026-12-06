@@ -165,8 +165,9 @@ export async function lpTokens(tokens: { mint: string; amount: bigint }[]): Prom
 /** Every LP position the wallet holds on the venues read here, and what could not be read. */
 export async function positions(owner: string): Promise<{ found: ChainPosition[]; skipped: string[] }> {
   const { nfts, tokens } = await holdings(owner);
-  const reads: [string, Promise<ChainPosition[]>][] = [["Orca", orca(nfts)], ["Raydium CLMM", clmm(nfts)], ["Meteora DAMM v2", damm(nfts)], ["Meteora DLMM", dlmm(owner)], ["LP token", lpTokens(tokens)]];
-  const parts = await Promise.allSettled(reads.map(([, p]) => p));
-  const skipped = parts.flatMap((p, i) => (p.status === "rejected" ? [`${reads[i][0]} positions could not be read (${(p.reason as Error).message}).`] : []));
-  return { found: parts.flatMap((p) => (p.status === "fulfilled" ? p.value : [])), skipped };
+  // One venue at a time: the public RPC limits connections per IP, and a burst fails where a queue gets through.
+  const reads: [string, () => Promise<ChainPosition[]>][] = [["Orca", () => orca(nfts)], ["Raydium CLMM", () => clmm(nfts)], ["Meteora DAMM v2", () => damm(nfts)], ["Meteora DLMM", () => dlmm(owner)], ["LP token", () => lpTokens(tokens)]];
+  const found: ChainPosition[] = [], skipped: string[] = [];
+  for (const [name, read] of reads) await read().then((list) => found.push(...list), (e: Error) => skipped.push(`${name} positions could not be read (${e.message}).`));
+  return { found, skipped };
 }
