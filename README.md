@@ -6,7 +6,7 @@ real candles, and forecasts the next days. It covers tokenized stock pools as a 
 
 It is information only. Nothing here signs a transaction or moves funds.
 
-- Live app: https://toolpin-production.up.railway.app
+- Live app: https://toolpin-production-a5b4ae2f.up.railway.app
 - Demo video: _to be added before submission_
 
 Built for the Superteam Earn track "Long Tail: Trading & Financial Markets with CoinGecko Data".
