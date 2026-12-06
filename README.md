@@ -6,7 +6,7 @@ real candles, and forecasts the next days. It covers tokenized stock pools as a 
 
 It is information only. Nothing here signs a transaction or moves funds.
 
-- Live app: _to be added before submission_
+- Live app: https://toolpin-production.up.railway.app
 - Demo video: _to be added before submission_
 
 Built for the Superteam Earn track "Long Tail: Trading & Financial Markets with CoinGecko Data".
@@ -20,6 +20,24 @@ reference). "Paid for the risk" is fees earned per $1 lost to arbitrage over 90 
 for every pool on the page by a background run. The table sorts on any column, switches between
 1h, 6h and 24h windows, filters by category, and keeps a watchlist in the browser.
 
+**Rating.** Every open pool gets a letter, S (best) to F, for each of four questions an LP asks,
+and one overall: the second-weakest of the four, never more than one letter above the weakest. One
+soft spot is forgiven; a serious one is not, because a strong yield does not pay back a price
+that leaves every range. Profitability: fees earned per $1 lost to arbitrage (pegged pairs: fee yield).
+Income stability: how much of the volume came on the busiest tenth of days. Price risk: 90-day
+volatility (pegged pairs: the furthest the price sat from its norm for three hours). Flow quality:
+how much of the LP fee is left once each sampled trade is marked against the price five minutes
+later. A safety gate (token authorities, holders, TVL sanity, fee source, volume against the
+venue's own figure) caps the grade at F when it fails. Every scale is fixed and printed under the
+grade with the figures behind it; pools with under 14 days of history are not rated.
+
+**Protocols.** Where LPs are paid, venue by venue, with Raydium and Meteora opening into their
+products: pools, TVL, volume, LP fees, the cut of the fee LPs keep as read on chain, fee yield,
+fees per $1 lost and the spread of ratings. Thirty days of volume per venue from CoinGecko's
+exchange data. A table of how each venue pays its LPs (share of the fee, variable fees, whether
+fees compound in the pool or wait to be claimed, who earns rewards, what opening a position
+costs). And the same pair side by side on every venue that lists it.
+
 **Pool screener.** Pools across all Solana DEXes, filtered by venue, TVL and volume, or searched by
 token, pair or address. Each row shows what CoinGecko does not carry: the LP model of the pool
 (concentrated with ticks, concentrated with bins, full range, or not open to LPs at all), its fee
@@ -32,6 +50,10 @@ the venue's own figures. Two more panels answer what an LP asks next: where else
 be LPed (fee tier, TVL, volume and fee APR on every venue), and which perpetuals could hedge the
 position, with their funding rates.
 
+The page lists the same pair on other venues with each one's deal, and "Run this position on every
+venue" replays the backtest form's position on up to six of them, each with its own candles,
+liquidity and fee. Rewards the venue pays on top of fees are shown separately, from its own API.
+
 **Backtest.** A range position replayed over CoinGecko candles: fees, impermanent loss, net
 result against simply holding, time in range, drawdown. Every assumption is printed under the
 result, with a sensitivity line for the least certain input (pool liquidity).
@@ -41,7 +63,9 @@ range (at once or after a wait) or on a schedule, choose the asset split after e
 keep the tokens and swap nothing, and reinvest fees or hold them aside. Swap cost, price impact
 and network cost are charged. "Suggest strategies" tries 70 setups, ranks them on the first two
 thirds of the period, and shows what each then did on the last third, which the ranking never saw.
-The range can also be set on the chart: drag either bound and the backtest reruns.
+The range can also be set on the chart: drag either bound and the backtest reruns. On venues that
+add fees to the pool's reserves (Raydium CPMM and AMM v4, PumpSwap) fees compound by default, as
+they do there; an opening cost can be entered and is taken off the result.
 
 **Forecast.** 500 simulated paths built from the pool's own last 90 days: probability of staying in
 range, when the range is likely to be left, the spread of outcomes against holding, and the fee
@@ -67,7 +91,7 @@ is shut (volume and volatility by session, and the size of weekend gaps).
 
 ## Setup
 
-Requires Node.js 22 or later. The code is TypeScript. The one runtime package is Anthropic's SDK,
+Requires Node.js 22.9 or later. The code is TypeScript. The one runtime package is Anthropic's SDK,
 used only by the optional Analyst page; nothing is bundled or shipped to the browser beyond the
 compiled modules.
 
@@ -80,9 +104,11 @@ npm run validate          # checks the fee model against the chain, takes about 
 ```
 
 Keys stay on the server. The browser only ever talks to this server's `/api/*` routes.
-The first visit to the overview starts the background run behind "paid for the risk": about 100
-pages per pool the first time (some 8,500 calls in all, paced at roughly 400 a minute), then a
-few calls per pool on later runs because past windows are cached.
+The first visit to the overview starts the background run behind the ratings: about 135 pages per
+pool the first time (some 12,000 calls in all, paced at roughly 400 a minute), then a few calls
+per pool on later runs because past windows are cached. `CG_DAILY_CALLS` caps what the server
+spends in a day. On a host, keep `cache/` on a persistent volume so a redeploy does not pay for
+the first run again.
 Responses are cached on disk in `cache/`; closed candle and trade windows are cached for good, so a
 second backtest of the same pool costs no API calls.
 
@@ -101,6 +127,8 @@ CoinGecko is the data source for everything market-related. The app uses these P
 | `/onchain/networks/solana/pools/{address}/trades/range` | Past trades, to estimate what the pool's liquidity was on each sampled day of a backtest |
 | `/onchain/networks/solana/tokens/{mint}/pools` | Every pool of each tokenized stock token, and the same pair on other venues |
 | `/exchanges/{id}/tickers?depth=true` | 2% depth, as a rough second opinion on liquidity |
+| `/exchanges/{id}`, `/exchanges/{id}/volume_chart` | Protocols page: 30 days of daily volume per Solana venue (reported in BTC) |
+| `/coins/bitcoin/market_chart` | Each day's BTC price, to turn that venue volume into dollars |
 | `/rwas/markets`, `/rwas/{id}` | The tokenized stock, ETF and commodity universe and its Solana mints |
 | `/derivatives?rwa_ids=` | Reference price (perpetual index), funding rate and open interest for each stock |
 | `/derivatives?coin_ids=` | Perpetuals on a pool's base token: funding, open interest and basis, as hedging information |
@@ -164,6 +192,26 @@ Where the plain model is known to be off, the app corrects it and says so:
 
 ## How the results are calculated
 
+- **Rating scales.** Fixed cut-offs for S, A, B, C, D (past the last is F), in
+  [lib/rating.ts](lib/rating.ts). Where a measure has a break-even point, B starts there.
+
+  | Measure | S | A | B | C | D |
+  | --- | --- | --- | --- | --- | --- |
+  | Fees per $1 lost to arbitrage, 90 days | 2.00 | 1.50 | 1.00 | 0.70 | 0.40 |
+  | Fee yield over 30 days, pegged pairs | 15% | 8% | 4% | 2% | 0.5% |
+  | Volume on the busiest tenth of days (at most) | 15% | 22% | 30% | 40% | 55% |
+  | Volatility over 90 days, yearly (at most) | 10% | 30% | 60% | 90% | 130% |
+  | Furthest from the 3-day norm for 3 hours, pegged pairs (at most) | 0.10% | 0.25% | 0.50% | 1% | 2% |
+  | Share of the LP fee left after 5 minutes | 50% | 25% | 0% | -25% | -50% |
+
+- **Flow quality.** Up to 900 trades on each of 30 days are marked against the pool's own price
+  five minutes later (median of three one-minute closes): a trader who bought at 101 from a pool
+  whose price is 100 afterwards left it 1% ahead. The trade price already contains the swap fee,
+  so the volume-weighted result is fee and adverse selection together; the protocol's cut is
+  taken off and the rest is divided by the LP fee.
+- **Volatility for the rating.** Standard deviation of hourly log returns, after removing bad
+  prints: a move of more than eight typical moves that the next close takes straight back.
+
 - **Position.** A Uniswap-v3 style range position. Full-range pools are the same model with an
   unbounded range.
 - **Fees per candle.** Volume x fee tier x LP share x the share of the candle's high-low span that
@@ -199,6 +247,14 @@ the tests all load the same compiled module.
   base): their price barely moves, and what candles show there is the bounce between ticks. Where a
   pool trades too rarely to sample past liquidity, today's liquidity is held through the period and
   the page says so.
+- A rating is an opinion formed from the last 90 days, not advice or a forecast. Its cut-offs are
+  judgements, printed with every grade. Of 89 rated pools on 2026-12-06, 1 was A overall, 12 B,
+  41 C, 26 D and 9 F, after a quarter in which prices fell sharply; no pool reached S. Markout uses sampled trades and one-minute candles, so it is an estimate.
+- The table of how venues pay LPs comes from their documentation as read in December 2026 and can
+  go out of date; fee tier and LP share on a pool page are read from the pool's account instead.
+  Opening costs are described, not charged, unless a figure is entered. DLMM's bin shapes (spot,
+  curve, bid-ask) are still not modelled, and Meteora farm rates are not shown as a number.
+- The cross-venue comparison uses hourly candles, so it is coarser than the pool's own backtest.
 - The analyst is a language model choosing which of this site's tools to run. Its figures are the
   tools' own; its reasoning is an opinion from past data and can be wrong. Runs are limited per
   hour, and reopening a result on the pool page can differ slightly as new candles arrive.
@@ -219,6 +275,8 @@ code from that project's data pipeline or backtester is used here. Charts are dr
 ```
 server.ts           HTTP server: static UI and the JSON API. The CoinGecko key stays here.
 lib/agent.ts        The analyst: tool definitions, the model loop, the check on its wording
+lib/rating.ts       Pool rating: the fixed scales and the measures behind each grade
+lib/protocols.ts    How each venue pays its LPs, from the protocols' documentation
 lib/cg.ts           CoinGecko client: disk cache, request de-duplication, backoff
 lib/chain.ts        Solana pool account decoders and the program registry
 lib/venue.ts        Venue APIs, used only to cross-check

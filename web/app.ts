@@ -1,5 +1,6 @@
 // Router, the pool screener and the tokenized-stock view.
 import { renderAnalyst } from "./analyst.js";
+import { renderProtocols } from "./protocols.js";
 import { renderHome } from "./home.js";
 import { renderPool } from "./pool.js";
 import type { Pool, Status, StockAsset } from "../lib/types.js";
@@ -131,13 +132,14 @@ async function renderStocks() {
 function route() {
   const [, view, arg] = location.hash.split("?")[0].split("/"); // a pool link may carry backtest settings after "?"
   document.querySelectorAll(".tabs a").forEach((a) => a.toggleAttribute("aria-current", false));
-  const tab = document.querySelector(`.tabs a[data-view="${view === "stocks" || view === "pools" || view === "analyst" ? view : view === "pool" ? "" : "home"}"]`);
+  const tab = document.querySelector(`.tabs a[data-view="${view === "stocks" || view === "pools" || view === "analyst" || view === "protocols" ? view : view === "pool" ? "" : "home"}"]`);
   if (tab) tab.setAttribute("aria-current", "page");
   window.scrollTo(0, 0);
   if (view === "pool" && arg) renderPool(arg);
   else if (view === "stocks") renderStocks();
   else if (view === "pools") renderPools();
   else if (view === "analyst") renderAnalyst();
+  else if (view === "protocols") renderProtocols();
   else renderHome();
 }
 window.addEventListener("hashchange", route);

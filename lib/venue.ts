@@ -15,14 +15,15 @@ const raydium: Source = async (address, chain) => {
   const [d] = (await get(`https://api-v3.raydium.io/pools/info/ids?ids=${address}`)).data ?? [];
   if (!d?.day) return null;
   // volumeFee is the whole swap fee; the LP part follows from the on-chain protocol and fund shares.
-  return { source: "Raydium API", volume24h: d.day.volume, lpFees24h: d.day.volumeFee * (chain.lpShare ?? 1), feeRate: d.feeRate };
+  return { source: "Raydium API", volume24h: d.day.volume, lpFees24h: d.day.volumeFee * (chain.lpShare ?? 1), feeRate: d.feeRate, rewardApr: (d.day.rewardApr ?? []).reduce((a: number, b: number) => a + b, 0) / 100 };
 };
 
 const SOURCES: Record<string, Source> = {
   "Orca Whirlpool": async (address, chain) => {
     const d = (await get(`https://api.orca.so/v2/solana/pools/${address}`)).data;
     const s = d.stats["24h"];
-    return { source: "Orca API", volume24h: Number(s.volume), lpFees24h: Number(s.fees) * (chain.lpShare ?? 1), feeRate: d.feeRate / 1e6 };
+    // Rewards are reported in USD for the window; as a yearly rate on the venue's own TVL.
+    return { source: "Orca API", volume24h: Number(s.volume), lpFees24h: Number(s.fees) * (chain.lpShare ?? 1), feeRate: d.feeRate / 1e6, rewardApr: Number(d.tvlUsdc) > 0 ? (Number(s.rewards) / Number(d.tvlUsdc)) * 365 : null };
   },
   "Raydium CLMM": raydium,
   "Raydium CPMM": raydium,
@@ -34,6 +35,10 @@ const SOURCES: Record<string, Source> = {
       source: "Meteora API", volume24h: d.volume["24h"], lpFees24h: d.fees["24h"], feeRate: d.pool_config.base_fee_pct / 100,
       // Base plus variable fee actually paid to LPs per dollar traded, over the pool's whole life.
       lifetimeLpTake: life?.volume > 0 ? life.fees / life.volume : null,
+      // The same over the last day, once enough has traded for the ratio to mean something.
+      recentLpTake: d.volume["24h"] > 100000 ? d.fees["24h"] / d.volume["24h"] : null,
+      // ponytail: Meteora does not say whether farm_apr is a yearly rate, so only the fact of a farm is passed on.
+      rewardNote: d.has_farm ? "This pool has a Meteora farm paying rewards on top of fees; see the venue for its rate." : undefined,
     };
   },
   "Meteora DLMM Pro": async (address) => {

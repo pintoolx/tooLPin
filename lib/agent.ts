@@ -4,6 +4,8 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as data from "./data.js";
 import { backtest, candidates, forecast, realizedVol, scan, type Candidate, type Strategy } from "./engine.js";
+import { compoundsItself } from "./protocols.js";
+import { DIMENSIONS } from "./rating.js";
 import type { Pool } from "./types.js";
 
 export interface Goal { depositUsd: number; days: 7 | 30 | 90; assets: "any" | "major" | "dollar" | "stock"; appetite: "low" | "medium" | "high"; note: string }
@@ -99,13 +101,16 @@ const TOOLS: Record<string, Tool> = {
         label: `Facts: ${p.name} on ${venueOf(p)}`,
         summary: risk.feesPerLoss != null ? `$${risk.feesPerLoss.toFixed(2)} of fees per $1 lost` : risk.why ?? "",
         figures: [["Fee tier", `${pct(c.feeRate != null ? c.feeRate * 100 : null, 4)}, ${pct((c.lpShare ?? 1) * 100, 0)} to LPs`], ["TVL", usd(p.tvlUsd)], ["Volume, 24h", usd(p.volumeUsd.h24 ?? 0)],
-          ["Fees per $1 lost, 90d", risk.feesPerLoss != null ? `$${risk.feesPerLoss.toFixed(2)}` : `n/a: ${risk.why}`], ["Volatility, 30d", pct(vol == null ? null : vol * 100, 0)], ["USD to move price 1%", move == null ? "n/a" : usd(move)]],
+          ["Fees per $1 lost, 90d", risk.feesPerLoss != null ? `$${risk.feesPerLoss.toFixed(2)}` : `n/a: ${risk.why}`], ["Volatility, 30d", pct(vol == null ? null : vol * 100, 0)], ["USD to move price 1%", move == null ? "n/a" : usd(move)],
+          ...(risk.rating ? [["Rating", risk.rating.overall ? `${risk.rating.overall} overall: ${risk.rating.dims.map((x) => `${DIMENSIONS[x.id].name} ${x.grade ?? "not graded"}`).join(", ")}` : risk.rating.why ?? "not rated"] as [string, string]] : [])],
         link: `#/pool/${a}`,
         output: {
           address: a, pool: p.name, venue: venueOf(p), liquidity_model: MODELS[c.kind], open_to_lps: c.kind !== "closed",
           fee_tier_pct: r(c.feeRate == null ? null : c.feeRate * 100, 4), fee_read_on_chain: c.verified !== false, share_of_fee_to_lps_pct: r((c.lpShare ?? 1) * 100, 0), fee_note: c.note ?? undefined,
           tvl_usd: Math.round(p.tvlUsd), volume_24h_usd: Math.round(p.volumeUsd.h24 ?? 0), lp_fees_24h_usd: Math.round(lpFees(p)), fee_yield_24h_pct_yearly: r((p.feeApr24h ?? NaN) * 100, 0),
           fees_per_1usd_lost_90d: r(risk.feesPerLoss), fees_per_1usd_lost_note: risk.why, history_days: risk.days,
+          rating: risk.rating && { overall: risk.rating.overall ?? "not rated", weakest: risk.rating.weakest, provisional: risk.rating.provisional, safety_gate: risk.rating.gate, safety_checks: risk.rating.checks.filter((x) => x.level !== "ok").map((x) => `${x.level}: ${x.text}`), grades: Object.fromEntries(risk.rating.dims.map((x) => [x.id, x.grade ?? `not graded: ${x.why ?? ""}`])) },
+          fees_compound_in_pool: compoundsItself(c.venue),
           volatility_30d_pct_yearly: r(vol == null ? null : vol * 100, 0), usd_to_move_price_1pct: move == null ? null : Math.round(move),
           venue_cross_check: v ? { source: v.source, coingecko_volume_over_venue_volume: r(v.volume24h > 0 ? (p.volumeUsd.h24 ?? 0) / v.volume24h : null), modelled_lp_fees_over_venue_lp_fees: r(v.lpFees24h > 0 && v.modelLpFees24h != null ? v.modelLpFees24h / v.lpFees24h : null) } : "no venue figures to check against",
           recent_flow: { trades: p.recent.trades, top5_signers_share_pct: r(p.recent.top5Share == null ? null : p.recent.top5Share * 100, 0) },
@@ -135,19 +140,21 @@ const TOOLS: Record<string, Tool> = {
       const a = address(i), n = days(i), m = await data.modelInputs(a, n), w = width(i, m.full);
       const trigger = w === Infinity || i.rebalance === "never" ? "never" : i.rebalance === "on_exit" ? "exit" : "schedule";
       const everyHours = i.rebalance === "weekly" ? 168 : 24;
-      const compound = ({ daily: 24, weekly: 168, at_rebalance: trigger === "never" ? 0 : Infinity } as Record<string, number>)[String(i.reinvest_fees)] ?? 0;
+      // Where the venue adds fees to its reserves they compound whatever was asked, and no transaction is paid for it.
+      const byPool = m.full && compoundsItself(m.pool.chain.venue);
+      const compound = byPool ? 1e-6 : ({ daily: 24, weekly: 168, at_rebalance: trigger === "never" ? 0 : Infinity } as Record<string, number>)[String(i.reinvest_fees)] ?? 0;
       const share = i.hold_after_rebalance === "keep" ? "keep" : (Number(i.hold_after_rebalance) || 50) / 100;
-      const strategy: Strategy = { trigger, waitHours: 0, everyHours, baseShare: share, compoundHours: compound, swapCost: m.pool.chain.feeRate ?? 0, txCostUsd: 0.01 };
+      const strategy: Strategy = { trigger, waitHours: 0, everyHours, baseShare: share, compoundHours: compound, swapCost: m.pool.chain.feeRate ?? 0, txCostUsd: byPool ? 0 : 0.01 };
       const [Pa, Pb] = bounds(m.candles[0][1], w), d = goal.depositUsd;
       const b = backtest({ candles: m.candles, depositUsd: d, Pa, Pb, feeRate: m.feeRate, lpShare: m.lpShare, poolL: m.poolL, strategy });
       const rule = trigger === "never" ? "passive" : trigger === "exit" ? "rebalance on exit" : `rebalance ${i.rebalance}`;
-      const q = new URLSearchParams({ deposit: String(d), days: String(n), range: w === Infinity ? "full" : String(w), trigger, every: String(everyHours), share: String(share), compound: String(compound), run: "1" });
+      const q = new URLSearchParams({ deposit: String(d), days: String(n), range: w === Infinity ? "full" : String(w), trigger, every: String(everyHours), share: String(share), compound: byPool ? "auto" : String(compound), run: "1" });
       return {
-        label: `Backtest: ${m.pool.name} on ${venueOf(m.pool)}, ${rangeText(String(i.range))}, ${n} days, ${rule}${compound ? ", fees reinvested" : ""}`,
+        label: `Backtest: ${m.pool.name} on ${venueOf(m.pool)}, ${rangeText(String(i.range))}, ${n} days, ${rule}${byPool ? ", fees compound in the pool" : compound ? ", fees reinvested" : ""}`,
         summary: `${signed((b.netVsHodlUsd / d) * 100)} against holding`,
         figures: [["Net vs holding", `${usd(b.netVsHodlUsd)} (${signed((b.netVsHodlUsd / d) * 100)} of deposit)`], ["Fees earned", `${usd(b.feesUsd)} (${pct(b.feeApr * 100, 0)} yearly rate)`], [b.rebalances ? "Divergence loss" : "Impermanent loss", usd(b.ilUsd)],
           ["Net result in USD", `${usd(b.netPnlUsd)} (${signed((b.netPnlUsd / d) * 100)})`], ["Time in range", pct(b.timeInRange * 100, 0)], ["Max drawdown", pct(b.maxDrawdown * 100, 1)],
-          ...(trigger === "never" && !compound ? [] : [["Rebalances and costs", `${b.rebalances} rebalances, ${b.reinvestments} reinvestments, ${usd(b.costsUsd)}`] as [string, string]])],
+          ...(byPool || (trigger === "never" && !compound) ? [] : [["Rebalances and costs", `${b.rebalances} rebalances, ${b.reinvestments} reinvestments, ${usd(b.costsUsd)}`] as [string, string]])],
         link: `#/pool/${a}?${q}`,
         output: {
           address: a, pool: m.pool.name, venue: venueOf(m.pool), days_covered: r(b.days, 1), range: rangeText(String(i.range)), rule, fees_reinvested: i.reinvest_fees,
@@ -273,6 +280,8 @@ How to work
 - Between tool calls you may write one short sentence on what you are about to check and why. No figures in it.
 
 What the numbers mean
+- rating: tooLPin's own grades, S best to F worst, each read off a fixed scale: profit (did fees pay for the risk), income (do fees arrive steadily), price (how hard the price works against a position), flow (who trades against the pool, from trades marked five minutes later). The overall grade is the second-weakest of the four, never more than one letter above the weakest; a failed safety check caps it at F. It is an opinion from the last 90 days. Use the grades to choose what to test, and say which dimension holds a pool back.
+- fees_compound_in_pool: true where the venue adds swap fees to the pool's reserves, so they compound without a transaction; the backtest does this by itself there.
 - fees_per_1usd_lost_90d: dollars of fees earned for each dollar lost to arbitrage (loss-versus-rebalancing) by liquidity at the price. Above 1 means LPs were paid for the risk they carried. It is the main measure of pool quality; it is not available for pegged pairs.
 - fee_yield figures are pool-wide averages from a single day, as a yearly rate. They are not what one range earns and they swing from week to week.
 - net_vs_holding compares the position plus its fees with simply holding the tokens deposited. net_result is the same position in dollars, so it includes the tokens' own price move.

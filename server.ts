@@ -9,7 +9,9 @@ import * as data from "./lib/data.js";
 
 // This file runs from dist/. Static assets come from web/, compiled browser modules from dist/web/.
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const WEB = resolve(ROOT, "web"), BUILT = resolve(ROOT, "dist", "web"), ENGINE = resolve(ROOT, "dist", "lib", "engine.js");
+const WEB = resolve(ROOT, "web"), BUILT = resolve(ROOT, "dist", "web"), LIB = resolve(ROOT, "dist", "lib");
+// The pure modules the browser shares with the server and the tests: the maths, the rating scales, the protocol facts.
+const SHARED = new Set(["/lib/engine.js", "/lib/rating.js", "/lib/protocols.js"]);
 const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2", ".json": "application/json" };
 
 async function api(path: string, q: Record<string, string>) {
@@ -17,13 +19,26 @@ async function api(path: string, q: Record<string, string>) {
   if (path === "/api/pools") return data.screener(q);
   if (path === "/api/stocks") return data.stocks();
   if (path === "/api/status") return { ...(await data.status()), analyst: enabled() };
-  const m = path.match(/^\/api\/pool\/([^/]+)(?:\/(candles|liquidity|peers|risk))?$/);
+  if (path === "/api/protocols") return data.venueVolumes();
+  const m = path.match(/^\/api\/pool\/([^/]+)(?:\/(candles|liquidity|peers|risk|compare))?$/);
   if (!m) throw new HttpError(404, "Unknown API route.");
   if (!data.isAddress(m[1])) throw new HttpError(400, "Not a Solana address.");
   if (m[2] === "candles") return data.candles(m[1], q.tf, q.agg, q.days);
   if (m[2] === "liquidity") return data.liquidityHistory(m[1], q.days, q.fee);
   if (m[2] === "peers") return data.peers(m[1]);
   if (m[2] === "risk") return data.risk(m[1]);
+  if (m[2] === "compare") {
+    const n = (k: string, d: number) => (q[k] === undefined || q[k] === "" ? d : Number(q[k]));
+    const depositUsd = n("deposit", 10000), days = n("days", 30), lower = n("lower", 0.9), upper = n("upper", 1.1), trigger = q.trigger ?? "never";
+    if (!(depositUsd >= 10 && depositUsd <= 1e8)) throw new HttpError(400, "Deposit must be between $10 and $100M.");
+    if (!(days >= 1 && days <= 180)) throw new HttpError(400, "Days must be between 1 and 180.");
+    if (!(lower > 0 && lower < 1 && upper > 1 && upper < 100)) throw new HttpError(400, "The range must straddle the entry price.");
+    if (trigger !== "never" && trigger !== "exit" && trigger !== "schedule") throw new HttpError(400, "Unknown rebalancing rule.");
+    const share = q.share === "keep" ? "keep" : n("share", 0.5), compoundHours = n("compound", 0);
+    if (share !== "keep" && !(share >= 0 && share <= 1)) throw new HttpError(400, "Base share must be between 0 and 1.");
+    if (!(n("wait", 0) >= 0 && n("every", 24) >= 1 && compoundHours >= 0 && n("tx", 0.01) >= 0 && n("tx", 0.01) < 1000)) throw new HttpError(400, "Strategy settings are out of range.");
+    return data.compare(m[1], { depositUsd, days, lower, upper, strategy: { trigger, waitHours: n("wait", 0), everyHours: n("every", 24), baseShare: share, compoundHours, txCostUsd: n("tx", 0.01) } });
+  }
   return data.pool(m[1]);
 }
 
@@ -72,8 +87,8 @@ createServer(async (req, res) => {
     const path = normalize(url.pathname === "/" ? "/index.html" : url.pathname);
     // Browser modules are compiled TypeScript; the engine is the very module the server and the tests use.
     const base = path.endsWith(".js") && !path.startsWith("/vendor/") ? BUILT : WEB;
-    const file = path === "/lib/engine.js" ? ENGINE : resolve(base, "." + path);
-    if (file !== ENGINE && !file.startsWith(base + "/")) return send(403, "text/plain", "Forbidden");
+    const shared = SHARED.has(path), file = shared ? resolve(LIB, path.slice(5)) : resolve(base, "." + path);
+    if (!shared && !file.startsWith(base + "/")) return send(403, "text/plain", "Forbidden");
     // Only known asset types are served, which also keeps the .ts sources in web/ out.
     const type = TYPES[extname(file)];
     if (!type) return send(404, "text/plain", "Not found");

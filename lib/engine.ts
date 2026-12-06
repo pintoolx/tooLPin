@@ -269,6 +269,20 @@ export function robustVol(candles: Candle[]): number | null {
   return 1.4826 * r[Math.floor(r.length / 2)] * Math.sqrt(YEAR / (candles[1][0] - candles[0][0]));
 }
 
+/**
+ * Yearly volatility by the standard deviation, as arbitrage loss follows it, after removing bad prints:
+ * a move of more than eight typical moves that the very next close takes back.
+ */
+export function cleanVol(candles: Candle[]): number | null {
+  const r: number[] = [];
+  for (let i = 1; i < candles.length; i++) if (candles[i][4] > 0 && candles[i - 1][4] > 0) r.push(Math.log(candles[i][4] / candles[i - 1][4]));
+  if (r.length < 3) return null;
+  const typical = 1.4826 * r.map(Math.abs).sort((a, b) => a - b)[Math.floor(r.length / 2)];
+  for (let i = 0; i + 1 < r.length; i++) if (Math.abs(r[i]) > 8 * typical && Math.abs(r[i] + r[i + 1]) < 0.25 * Math.abs(r[i])) r[i] = r[i + 1] = 0;
+  const mean = r.reduce((a, b) => a + b, 0) / r.length;
+  return Math.sqrt((r.reduce((a, b) => a + (b - mean) ** 2, 0) / (r.length - 1)) * (YEAR / (candles[1][0] - candles[0][0])));
+}
+
 function normCdf(z: number) {
   if (z === Infinity) return 1;
   if (z === -Infinity) return 0;

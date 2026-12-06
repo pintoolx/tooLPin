@@ -1,6 +1,8 @@
 // Pool page: data, flow and liquidity, token health, stock sessions, backtest and forecast.
 import { backtest, candidates, forecast, realizedVol, scan, smoothed, type Bands, type Candle, type Strategy } from "../lib/engine.js";
-import type { CandlesResponse, LiquidityHistory, Peers, PoolDetail, PoolRisk, StockAsset, TokenHealth } from "../lib/types.js";
+import type { CandlesResponse, CompareRow, LiquidityHistory, Peers, PoolDetail, PoolRisk, StockAsset, TokenHealth } from "../lib/types.js";
+import { compoundsItself, PROTOCOLS } from "../lib/protocols.js";
+import { badge, ratingPanel, summary } from "./rating.js";
 import { $, api, app, esc, feeCell, flags, message, MODEL, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
 
 // Chart.js is vendored and loaded by a script tag, so it has no types here.
@@ -69,7 +71,7 @@ export async function renderPool(address: string) {
   ] as [id: string, label: string, L: number | null | undefined][]).filter((s): s is [string, string, number] => ok(s[2]) && s[2] > 0);
   const nowL = sources[0]?.[2] ?? null;
   // Fee calibration: where the venue's own figures show the plain model is off, start from the venue's ratio.
-  const v = p.venue;
+  const v = p.venue, proto = PROTOCOLS[c.venue ?? ""], auto = compoundsItself(c.venue);
   const volRatio = v && v.volume24h > 0 && p.volumeUsd.h24 > 0 ? p.volumeUsd.h24 / v.volume24h : null;
   const feeRatio = v && v.lpFees24h > 0 && ok(v.modelLpFees24h) && v.modelLpFees24h > 0 ? v.modelLpFees24h / v.lpFees24h : null;
   const { k: feeK, why: feeKWhy } = p.feeModel;
@@ -96,9 +98,11 @@ export async function renderPool(address: string) {
       ${stat("24h volume", usd(p.volumeUsd.h24), `${p.tx24 ?? "n/a"} trades`)}
       ${stat("Fee tier", feeCell(c), ok(c.feeRate) ? `${pct(c.lpShare ?? 1, 0)} of it to LPs · ${c.verified === false ? "assumed" : "read on chain"}` : "not available")}
       ${stat("Fee APR, 24h", pct(p.feeApr24h, 0), "pool average, one day")}
+      ${v && (ok(v.rewardApr) || v.rewardNote) ? stat("Rewards", v.rewardNote ? "Farm" : v.rewardApr! > 0 ? pct(v.rewardApr, 1) : "None", v.rewardNote ? "paid on top of fees; see the venue for its rate" : `yearly rate on top of fees, per the ${esc(v.source)}. Not in any figure below`) : ""}
       <div class="stat" id="vol-stat"><span class="eyebrow">Volatility</span><div class="value">…</div><div class="sub">annualised</div></div>
       <div class="stat" id="lvr-stat"><span class="eyebrow">Fees per $1 of arbitrage loss</span><div class="value">…</div><div class="sub">sampling liquidity…</div></div>
     </section>
+    ${closed ? "" : `<section class="panel" id="rating"><span class="eyebrow">Rating</span><h2>Is this pool worth an LP's capital?</h2><div id="rating-body"><p class="muted">Working out the rating from 90 days of candles and sampled trades. A pool opened for the first time takes about a minute.</p></div></section>`}
     <section class="grid">
       <article class="panel wide"><span class="eyebrow">Price and volume</span>
         <div class="panel-head"><h2>Hourly close, ${esc(p.quote.symbol)} per ${esc(p.base.symbol)}</h2><div class="segmented range" role="group" aria-label="Chart range" id="price-range">${[7, 30, 90].map((d) => `<button type="button" data-days="${d}" aria-pressed="${d === 30}">${d}d</button>`).join("")}</div></div>
@@ -141,7 +145,7 @@ export async function renderPool(address: string) {
           <label class="field" hidden><span class="eyebrow">Wait outside the range, hours</span><input name="wait" type="number" min="0" step="any" value="0" inputmode="decimal"></label>
           <label class="field" hidden><span class="eyebrow">Rebalance every, hours</span><input name="every" type="number" min="1" step="any" value="24" inputmode="decimal"></label>
           <label class="field wide" hidden><span class="eyebrow">Assets after a rebalance</span><select name="share">${opt([["0.5", `50% ${esc(p.base.symbol)}: range centred on price`], ["0.75", `75% ${esc(p.base.symbol)}: range mostly above price`], ["0.25", `25% ${esc(p.base.symbol)}: range mostly below price`], ["keep", "Keep what it holds: no swap"]], "0.5")}</select></label>
-          <label class="field"><span class="eyebrow">Fees</span><select name="compound">${opt([["0", "Held aside, not reinvested"], ["24", "Reinvested every day"], ["168", "Reinvested every week"], ...(full ? [] : [["Infinity", "Reinvested at each rebalance"]])], "0")}</select></label>
+          <label class="field"><span class="eyebrow">Fees</span><select name="compound">${opt([...(auto ? [["auto", "Compounded by the pool itself"] as [string, string]] : []), ["0", "Held aside, not reinvested"], ["24", "Reinvested every day"], ["168", "Reinvested every week"], ...(full ? [] : [["Infinity", "Reinvested at each rebalance"]])], auto ? "auto" : "0")}</select></label>
           <label class="field" hidden><span class="eyebrow">Swap cost, % of amount swapped</span><input name="swap" type="number" min="0" max="50" step="any" value="${ok(c.feeRate) ? +(c.feeRate * 100).toFixed(4) : 0.1}" inputmode="decimal"></label>
           <label class="field" hidden><span class="eyebrow">Network cost per transaction, USD</span><input name="tx" type="number" min="0" step="any" value="0.01" inputmode="decimal"></label>
         </fieldset>
@@ -151,6 +155,7 @@ export async function renderPool(address: string) {
           <label class="field wide"><span class="eyebrow">Pool liquidity</span><select name="source"><option value="history">Implied by trades, sampled through the period</option>${sources.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
           <label class="field"><span class="eyebrow">Liquidity multiplier</span><input name="mult" type="number" min="0.01" step="any" value="1" required></label>
           <label class="field"><span class="eyebrow">Fee multiplier</span><input name="feek" type="number" min="0.01" step="any" value="${feeK}" required></label>
+          <label class="field"><span class="eyebrow">Opening cost, USD</span><input name="open" type="number" min="0" step="any" value="0" inputmode="decimal"></label>
         </fieldset>
       </form>
       <div class="actions"><button class="primary" id="bt-run" type="button">Run backtest</button><button class="secondary" id="bt-suggest" type="button">Suggest strategies</button></div>
@@ -176,9 +181,29 @@ export async function renderPool(address: string) {
     const peersEl = document.getElementById("peers"), hedgeEl = document.getElementById("hedge");
     if (!peersEl || !hedgeEl || !location.hash.startsWith(`#/pool/${address}`)) return;
     const rows = d.pools.sort((a, b) => b.tvlUsd - a.tvlUsd);
+    const paidCell = (a: string) => { const r = d.risk[a]; return !r ? `<span class="muted" title="Worked out for the 100 busiest pools; open the pool for the rest">n/a</span>` : ok(r.feesPerLoss) ? `$${r.feesPerLoss.toFixed(2)}` : `<span title="${esc(r.why ?? "")}">n/a</span>`; };
     peersEl.innerHTML = rows.length > 1
-      ? `<div class="table-wrap"><table class="rows"><thead><tr><th>Venue</th><th class="num">Fee tier</th><th class="num">TVL</th><th class="num">24h volume</th><th class="num">Fee APR, 24h</th></tr></thead><tbody>${rows.map((x) => `<tr><td>${x.address === address ? `<strong>${esc(x.chain.venue ?? x.dex.name)}</strong> (this pool)` : `<a href="#/pool/${esc(x.address)}">${esc(x.chain.venue ?? x.dex.name)}</a>`}</td><td class="num">${feeCell(x.chain)}</td><td class="num">${usd(x.tvlUsd)}</td><td class="num">${usd(x.volumeUsd.h24)}</td><td class="num">${x.chain.kind === "closed" ? "not open" : pct(x.feeApr24h, 0)}</td></tr>`).join("")}</tbody></table></div><p class="muted">Pools of the same two tokens among the 60 busiest pools of ${esc(d.base)}, with at least $10K TVL. Fee APR is each pool's average over one day.</p>`
+      ? `<div class="table-wrap"><table class="rows"><thead><tr><th>Venue</th><th class="num">Fee tier</th><th class="num">LPs' cut</th><th>Fees</th><th class="num">TVL</th><th class="num">24h volume</th><th class="num">Fee APR, 24h</th><th class="num">Fees per $1 lost</th><th class="num">Rating</th></tr></thead><tbody>${rows.map((x) => { const name = x.chain.venue ?? x.dex.name, r = d.risk[x.address]?.rating; return `<tr><td>${x.address === address ? `<strong>${esc(name)}</strong> (this pool)` : `<a href="#/pool/${esc(x.address)}">${esc(name)}</a>`}</td><td class="num">${feeCell(x.chain)}</td><td class="num">${pct(x.chain.lpShare ?? null, 0)}</td><td>${PROTOCOLS[name] ? (PROTOCOLS[name].feesArrive === "compound" ? "compound" : "claimed") : "n/a"}</td><td class="num">${usd(x.tvlUsd)}</td><td class="num">${usd(x.volumeUsd.h24)}</td><td class="num">${pct(x.feeApr24h, 0)}</td><td class="num">${paidCell(x.address)}</td><td class="num">${r ? badge(r.overall, summary(r)) : "n/a"}</td></tr>`; }).join("")}</tbody></table></div>
+        <p class="muted">The same two tokens, a different deal on each venue: the fee tier, the cut of it LPs keep, and whether fees compound in the pool or wait to be claimed. <a href="#/protocols">How each venue pays LPs</a></p>
+        <div class="actions"><button class="secondary" id="cmp-run" type="button">Run this position on every venue</button></div><p class="muted" id="cmp-status" role="status"></p><div id="cmp-out"></div>`
       : `<p class="muted">No other pool of this pair with at least $10K TVL among the 60 busiest pools of ${esc(d.base)}.</p>`;
+    const cmp = document.getElementById("cmp-run") as HTMLButtonElement | null;
+    if (cmp) cmp.onclick = async () => {
+      const status = $("cmp-status"), form = document.getElementById("bt-form") as HTMLFormElement | null, get = (k: string) => (form?.elements.namedItem(k) as HTMLInputElement | null)?.value ?? "";
+      // The range as multiples of the entry price, so each venue gets the same shape around its own price.
+      const range = get("range"), w = Number(range);
+      const [lower, upper] = range === "custom" ? [Number(get("lower")) / p.price, Number(get("upper")) / p.price] : range === "full" || !(w > 0) ? [1e-6, 99] : [1 / (1 + w), 1 + w];
+      const q = new URLSearchParams({ deposit: get("deposit") || "10000", days: get("days") || "30", lower: String(lower), upper: String(upper), trigger: get("trigger") || "never", wait: get("wait") || "0", every: get("every") || "24", share: get("share") || "0.5", compound: get("compound") === "auto" ? "0" : get("compound") || "0", tx: get("tx") || "0.01" });
+      cmp.disabled = true; status.textContent = "Replaying the position on each venue. A venue seen for the first time needs about a minute of trade samples.";
+      try {
+        const { rows: out } = await api<{ rows: CompareRow[] }>(`/api/pool/${address}/compare?${q}`);
+        const dep = Number(q.get("deposit"));
+        status.textContent = "";
+        $("cmp-out").innerHTML = `<div class="table-wrap"><table class="rows"><thead><tr><th>Venue</th><th class="num">Fee x LPs' cut</th><th class="num">Net vs holding</th><th class="num">Fees earned</th><th class="num">Price effect</th><th class="num">Time in range</th><th class="num">Rebalances, costs</th></tr></thead><tbody>${out.map((x) => `<tr><td>${x.address === address ? `<strong>${esc(x.venue)}</strong>` : `<a href="#/pool/${esc(x.address)}">${esc(x.venue)}</a>`}${x.full ? ` <span class="chip">full range</span>` : ""}${x.compounds ? ` <span class="chip">compounds</span>` : ""}</td><td class="num">${ok(x.feeRate) ? `${+(x.feeRate * 100).toFixed(4)}% x ${pct(x.lpShare, 0)}` : "n/a"}</td>${x.error !== undefined || !ok(x.netUsd) ? `<td colspan="5" class="muted">Could not be run: ${esc(x.error ?? "no result")}</td>` : `<td class="num ${tone(x.netUsd)}">${usd(x.netUsd)} <span class="muted">${signedPct(x.netUsd / dep)}</span></td><td class="num">${usd(x.feesUsd)}</td><td class="num">${usd(x.ilUsd)}</td><td class="num">${pct(x.timeInRange, 0)}</td><td class="num">${x.rebalances}, ${usd(x.costsUsd)}</td>`}</tr>`).join("")}</tbody></table></div>
+          <p class="muted">The backtest form's deposit, period, range and rules, replayed on the six deepest pools of this pair. Each venue uses its own hourly candles, its own liquidity through the period and its own fee, and the range keeps the same proportions around that venue's entry price. A full-range venue ignores the range; where the venue compounds fees itself, they compound. Hourly candles make this coarser than the backtest below, so this pool's line can differ a little from it.</p>`;
+      } catch (e) { status.textContent = `Could not run the comparison: ${message(e)}`; }
+      cmp.disabled = false;
+    };
     hedgeEl.innerHTML = d.perps.length
       ? `<div class="table-wrap"><table><thead><tr><th>Market</th><th class="num">Funding</th><th class="num">Open interest</th><th class="num">Basis</th></tr></thead><tbody>${d.perps.map((x) => `<tr><td>${esc(x.market)} <span class="muted">${esc(x.symbol)}</span></td><td class="num ${tone(x.fundingPct)}">${ok(x.fundingPct) ? x.fundingPct.toFixed(4) + "%" : "n/a"}</td><td class="num">${usd(x.openInterestUsd)}</td><td class="num">${ok(x.basisPct) ? x.basisPct.toFixed(2) + "%" : "n/a"}</td></tr>`).join("")}</tbody></table></div><p class="muted">The five perpetuals with the most open interest on ${esc(d.hedgeId)}. An LP holds ${esc(d.base)} while in range; a short here offsets it. Positive funding is paid to shorts, per funding interval. Information only: sizing a hedge depends on the range.</p>`
       : `<p class="muted">CoinGecko lists no perpetual for ${esc(d.base)}, so there is no listed venue to hedge the ${esc(d.base)} side of this position.</p>`;
@@ -238,8 +263,9 @@ export async function renderPool(address: string) {
     const strategy: Strategy = {
       trigger, waitHours: Number(val("wait")), everyHours: Number(val("every")),
       baseShare: val("share") === "keep" ? "keep" : Number(val("share")),
-      compoundHours: val("compound") === "Infinity" && trigger === "never" ? 0 : Number(val("compound")),
-      swapCost: Number(val("swap")) / 100, txCostUsd: Number(val("tx")),
+      // Where the venue adds fees to its reserves, they compound at every candle and no transaction is paid for it.
+      compoundHours: val("compound") === "auto" ? 1e-6 : val("compound") === "Infinity" && trigger === "never" ? 0 : Number(val("compound")),
+      swapCost: Number(val("swap")) / 100, txCostUsd: val("compound") === "auto" && trigger === "never" ? 0 : Number(val("tx")),
     };
     return { deposit, feeRate, lpShare, mult, Pa, Pb, k, strategy };
   };
@@ -250,7 +276,7 @@ export async function renderPool(address: string) {
   const describe = (s: Strategy) => ({
     when: s.trigger === "exit" ? (s.waitHours ? `After ${hours(s.waitHours)} outside the range` : "On leaving the range") : s.trigger === "schedule" ? `E${every(s.everyHours ?? 0).slice(1)}` : "Never",
     assets: s.trigger === "exit" || s.trigger === "schedule" ? (s.baseShare === "keep" ? "No swap" : `${pct(s.baseShare ?? 0.5, 0)} ${esc(p.base.symbol)}`) : "n/a",
-    fees: !s.compoundHours ? "Held aside" : s.compoundHours === Infinity ? "Reinvested at each rebalance" : `Reinvested ${every(s.compoundHours)}`,
+    fees: !s.compoundHours ? "Held aside" : s.compoundHours < 1 ? "Compounded by the pool itself" : s.compoundHours === Infinity ? "Reinvested at each rebalance" : `Reinvested ${every(s.compoundHours)}`,
   });
   const calNote = (fk: number) => (fk === feeK && feeKWhy ? `Fee multiplier ${fk}: ${feeKWhy}` : fk !== 1 ? `Fee multiplier ${fk} was set by hand.` : "");
   const modelNotes = () => [
@@ -300,15 +326,17 @@ export async function renderPool(address: string) {
     try {
       const { candles, deposit, feeRate, lpShare, Pa, Pb, k: fk, strategy, poolL, liqText, dataText } = await prepare((m) => { status.textContent = m; });
       const run = (k: number) => backtest({ candles, depositUsd: deposit, Pa, Pb, feeRate: feeRate * fk, lpShare, strategy, poolL: scaled(poolL, k) });
-      const r = run(1), half = run(0.5), double = run(2);
-      const managed = strategy.trigger !== "never" || !!strategy.compoundHours, words = describe(strategy);
+      const r = run(1), half = run(0.5), double = run(2), openCost = Math.max(0, Number(val("open")) || 0);
+      const byPool = !!strategy.compoundHours && strategy.compoundHours < 1 && strategy.trigger === "never";
+      const managed = !byPool && (strategy.trigger !== "never" || !!strategy.compoundHours), words = describe(strategy);
+      const net = r.netVsHodlUsd - openCost, pnl = r.netPnlUsd - openCost;
       const of = (v: number) => `${signedPct(v / deposit)} of deposit`;
       statsEl.innerHTML =
-        stat("Net vs holding", usd(r.netVsHodlUsd), of(r.netVsHodlUsd), r.netVsHodlUsd >= 0 ? "positive" : "negative") +
+        stat("Net vs holding", usd(net), of(net), net >= 0 ? "positive" : "negative") +
         stat("Fees earned", usd(r.feesUsd), `${pct(r.feeApr, 0)} APR on deposit`) +
         stat(r.rebalances ? "Divergence loss" : "Impermanent loss", usd(r.ilUsd), r.rebalances ? "locked in at each rebalance" : of(r.ilUsd)) +
         (managed ? (strategy.trigger === "never" ? stat("Reinvestments", String(r.reinvestments), `${usd(r.costsUsd)} in swap and network costs`) : stat("Rebalances", String(r.rebalances), `${usd(r.costsUsd)} in swap and network costs`)) : "") +
-        stat("Net P&L in USD", usd(r.netPnlUsd), of(r.netPnlUsd), r.netPnlUsd >= 0 ? "positive" : "negative") +
+        stat("Net P&L in USD", usd(pnl), of(pnl), pnl >= 0 ? "positive" : "negative") +
         stat("Time in range", pct(r.timeInRange, 0), r.timeInRange < 0.5 ? "low: treat result as rough" : "") +
         stat("Max drawdown", pct(r.maxDrawdown, 1), "position plus fees");
       const rows = thin(r.series), end = rows.at(-1)![0];
@@ -317,18 +345,19 @@ export async function renderPool(address: string) {
       drawRange(rows.map((s) => ({ x: s[0], y: s[4] })), r.ranges, r.P0);
       assume.innerHTML = [
         `Range: ${rangeText(Pa, Pb)}, entered at ${sig(r.P0, 6)}, over ${r.days.toFixed(1)} days. The cost of the entry swap is ignored.`,
-        !managed ? "Passive: never rebalanced; fees are held in USD and not reinvested." : [
+        byPool ? "Passive: never rebalanced. Fees join the pool's reserves as they are paid, as this venue does, so they earn fees themselves and no transaction is needed." : !managed ? "Passive: never rebalanced; fees are held in USD and not reinvested." : [
           `Strategy: rebalance ${words.when.toLowerCase()}.`,
           strategy.trigger === "never" ? "" : strategy.baseShare === "keep" ? "The new range keeps the old width and is placed around the tokens the position holds, so nothing is swapped." : `The new range keeps the old width and is placed so the position holds ${words.assets}; the difference is swapped at ${+((strategy.swapCost ?? 0) * 100).toFixed(4)}% plus the price impact of that swap against this pool's liquidity.`,
           `Fees: ${words.fees.toLowerCase()}${strategy.compoundHours ? ", assumed to arrive half in each token" : ""}. Each transaction costs ${usd(strategy.txCostUsd)}.`,
           `Result: ${r.rebalances} rebalances and ${r.reinvestments} separate reinvestments, costing ${usd(r.costsUsd)} in all. The check is made once per candle, at its close.`,
         ].filter(Boolean).join(" "),
         val("trigger") !== "never" && strategy.trigger === "never" ? "A range open at either end has nothing to rebalance, so the rebalance setting was not used." : "",
+        proto ? `Opening a position on ${esc(c.venue ?? "")}: ${esc(proto.opening)} ${openCost ? `The ${usd(openCost)} entered as opening cost is taken off both net results.` : "Nothing is charged for it here; enter it under Opening cost to take it off the result."}` : "",
         dataText,
         `Fees per candle: volume x ${(feeRate * 100).toFixed(4)}% x ${pct(lpShare, 0)} to LPs${fk !== 1 ? ` x ${fk} fee multiplier` : ""} x share of the candle's price span inside the range x your share of pool liquidity.`,
         calNote(fk),
         liqText,
-        `Sensitivity: with half the pool liquidity, fees would be ${usd(half.feesUsd)} and net vs holding ${usd(half.netVsHodlUsd)}; with double, ${usd(double.feesUsd)} and ${usd(double.netVsHodlUsd)}.`,
+        `Sensitivity: with half the pool liquidity, fees would be ${usd(half.feesUsd)} and net vs holding ${usd(half.netVsHodlUsd - openCost)}; with double, ${usd(double.feesUsd)} and ${usd(double.netVsHodlUsd - openCost)}.`,
         ...modelNotes(),
       ].filter(Boolean).map((t) => `<li>${t}</li>`).join("");
       status.textContent = "";
@@ -455,10 +484,12 @@ export async function renderPool(address: string) {
   // Headline: what liquidity at the price earned in fees for each dollar it lost to arbitrage (LVR).
   // The server works it out, so this tile and the overview's ranking are one number.
   api<PoolRisk>(`/api/pool/${address}/risk`).then((r) => {
+    const body = document.getElementById("rating-body");
+    if (body && location.hash.startsWith(`#/pool/${address}`)) body.innerHTML = r.rating ? ratingPanel(r.rating) : `<p class="muted">Not rated: ${esc(r.why ?? "no estimate")}.</p>`;
     if (!ok(r.feesPerLoss)) return lvrStat("n/a", r.why ?? "no estimate");
     const paid = r.feesPerLoss >= 1;
     lvrStat("$" + r.feesPerLoss.toFixed(2), `last ${r.days} days, ${r.samples >= 3 ? "liquidity at the price" : "today's liquidity held throughout"}. ${paid ? "Above" : "Below"} $1: LPs were ${paid ? "" : "not "}paid for the risk`, paid ? "positive" : "negative");
-  }).catch(() => lvrStat("n/a", "could not be worked out"));
+  }).catch((e) => { lvrStat("n/a", "could not be worked out"); const body = document.getElementById("rating-body"); if (body) body.innerHTML = `<p class="muted">Could not work out the rating: ${esc(message(e))}</p>`; });
 
   let fcRun = 0;
   const runForecast = async () => {
@@ -470,7 +501,9 @@ export async function renderPool(address: string) {
     try {
       if (hourly.length < 72) throw new Error("This pool has under 3 days of history: too little to simulate from.");
       const P0 = latest[4];
-      const { deposit, feeRate, lpShare, mult, Pa, Pb, k: fk } = inputs(P0);
+      const { deposit, feeRate, lpShare, mult, Pa, Pb, k: typed } = inputs(P0);
+      // A forecast starts from today: where the venue reports the last day's actual fee level, use it unless the multiplier was set by hand.
+      const recent = typed === feeK ? p.feeModel.recentK : undefined, fk = recent ?? typed;
       const { poolL, liqText } = await poolLiquidity(90, feeRate, mult, (m) => { status.textContent = m; });
       if (mine !== fcRun) return; // a newer run took over while liquidity was loading
       const f = forecast({ candles: hourly, depositUsd: deposit, Pa, Pb, feeRate: feeRate * fk, lpShare, poolL, steps, paths: 500, block: Math.min(24, Math.floor(hourly.length / 3)), seed: 7 });
@@ -494,6 +527,7 @@ export async function renderPool(address: string) {
         ...(Pa > 0 ? [bound(Pa, "Range")] : []), ...(Pb < Infinity ? [bound(Pb, "")] : []),
       ], { yFmt: (v) => sig(v, 4), span: steps * 3600 * 2 });
       assume.innerHTML = [
+        recent ? `Fee level: the last 24 hours' actual fee on this pool, a multiplier of ${recent} on the base fee (the backtest uses the lifetime average, ${feeK}). Type a fee multiplier to override it.` : "",
         `Range: ${rangeText(Pa, Pb)}, centred on ${sig(P0, 6)}.`,
         `${liqText} Each simulated hour earns what a unit of liquidity earned in the real hour it copies: that hour's volume against that hour's pool liquidity.`,
         calNote(fk),

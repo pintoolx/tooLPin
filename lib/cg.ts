@@ -9,6 +9,9 @@ const inflight = new Map<string, Promise<any>>();
 const waiters: (() => void)[] = [];
 let active = 0;
 export const usage = { calls: 0, cacheHits: 0 };
+// A public deployment spends the operator's credits: once a day's allowance is gone, only cached data is served.
+const DAILY_CALLS = Number(process.env.CG_DAILY_CALLS) || 40000;
+let day = "", spent = 0;
 
 export class HttpError extends Error {
   status: number;
@@ -33,6 +36,9 @@ async function load(path: string, ttl: number): Promise<any> {
   } catch { /* not cached */ }
   const key = process.env.COINGECKO_API_KEY;
   if (!key) throw new HttpError(500, "COINGECKO_API_KEY is not set. Copy .env.example to .env and add your key.");
+  const today = new Date().toISOString().slice(0, 10);
+  if (today !== day) { day = today; spent = 0; }
+  if (++spent > DAILY_CALLS) throw new HttpError(503, "This server has used today's CoinGecko allowance. Pages already loaded today still work; the rest return tomorrow (UTC).");
   if (active >= 8) await new Promise<void>((r) => waiters.push(r));
   active++;
   try {

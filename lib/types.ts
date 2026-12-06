@@ -1,5 +1,6 @@
 // Shapes that cross the wire between the server (lib/data.ts) and the browser (web/).
 import type { Candle } from "./engine.js";
+import type { Rating } from "./rating.js";
 
 export interface Token { mint: string; symbol: string; name: string | null; decimals: number | null; coinId: string | null; image: string | null }
 export interface Flag { id: "history" | "new" | "tvl"; text: string }
@@ -54,7 +55,7 @@ export interface TopPool extends Pool { tags: Tag[] }
  * What liquidity at the price earned in fees per dollar it lost to arbitrage, over up to 90 days.
  * `feesPerLoss` is null when it cannot be worked out; `why` then says so.
  */
-export interface PoolRisk { feesPerLoss: number | null; days: number; samples: number; why?: string }
+export interface PoolRisk { feesPerLoss: number | null; days: number; samples: number; why?: string; rating?: Rating }
 
 export interface TokenHealth {
   mint: string; symbol: string; name: string; coinId: string | null; image: string | null;
@@ -70,6 +71,11 @@ export interface VenueStats {
   feeRate?: number;
   lpShare?: number;
   lifetimeLpTake?: number | null;
+  /** DLMM: LP fees over volume for the last 24 hours, variable fee included. */
+  recentLpTake?: number | null;
+  /** Incentives paid on top of fees, as a yearly rate on TVL, by the venue's own API. */
+  rewardApr?: number | null;
+  rewardNote?: string;
   scheduleActive?: boolean;
   range?: { min: number; max: number } | null;
 }
@@ -85,14 +91,17 @@ export interface PoolDetail extends Pool {
   /** Independent estimates of liquidity at the current price, in sqrt(base x quote) units. */
   liquidity: { onchain: number | null; reserves: number | null; implied: LiquidityEstimate | null; depth: { upUsd: number; downUsd: number; liquidity: number } | null };
   /** Fee calibration against the venue's own figures: multiply modelled fees by `k`. `why` is empty when k is 1. */
-  feeModel: { k: number; why: string };
+  feeModel: { k: number; why: string; /** The multiplier the last 24 hours alone would give (DLMM's variable fee moves with volatility). */ recentK?: number };
   recent: { trades: number; seconds: number; volumeUsd: number; top5Share: number | null; top: { address: string; share: number }[]; tape: TapeTrade[] };
 }
 
 export interface CandlesResponse { step: number; candles: Candle[]; requestedFrom: number; firstTs: number | null }
 export interface LiquidityHistory { samples: [t: number, L: number][]; requested: number }
 export interface Perp { market: string; symbol: string; fundingPct: number | null; openInterestUsd: number; volumeUsd: number | null; basisPct?: number | null; index?: number; price?: number | null }
-export interface Peers { base: string; hedgeId: string | null; pools: Pool[]; perps: Perp[] }
+export interface Peers { base: string; hedgeId: string | null; pools: Pool[]; perps: Perp[]; /** Ratings already worked out for these pools. */ risk: Record<string, PoolRisk> }
+/** One venue's result for the same position, or why it could not be run there. */
+export interface CompareRow { address: string; venue: string; feeRate: number | null; lpShare: number; full?: boolean; compounds?: boolean; days?: number; netUsd?: number; feesUsd?: number; ilUsd?: number; costsUsd?: number; timeInRange?: number; rebalances?: number; error?: string }
+export interface VenueSeries { id: string; name: string; points: [t: number, usd: number][] }
 
 export interface StockPool extends Pool { stockToken: string; issuer: string | null; tokenUsd: number; premium: number | null }
 export interface StockAsset {

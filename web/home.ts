@@ -1,18 +1,19 @@
 // Overview: what deserves an LP's attention today, from the 100 busiest listed pools.
 import type { Pool, PoolRisk, StockAsset, Tag, TopPool } from "../lib/types.js";
+import { badge, rank, summary } from "./rating.js";
 import { $, api, app, esc, feeCell, flags, message, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
 
 type Span = "h1" | "h6" | "h24";
 type Category = Tag | "all" | "watch";
-type SortKey = "fee" | "tvl" | "volume" | "fees" | "yield" | "risk" | "change";
+type SortKey = "rating" | "fee" | "tvl" | "volume" | "fees" | "yield" | "risk" | "change";
 const HOURS: Record<Span, number> = { h1: 1, h6: 6, h24: 24 };
 
-const lpable = (p: Pool) => p.chain.kind !== "closed" && ok(p.chain.feeRate);
+export const lpable = (p: Pool) => p.chain.kind !== "closed" && ok(p.chain.feeRate);
 /** Fees paid to LPs in a window, USD: volume x fee tier x LP share. */
-const lpFees = (p: Pool, w: Span = "h24") => (p.volumeUsd[w] ?? 0) * (p.chain.feeRate ?? 0) * (p.chain.lpShare ?? 1);
+export const lpFees = (p: Pool, w: Span = "h24") => (p.volumeUsd[w] ?? 0) * (p.chain.feeRate ?? 0) * (p.chain.lpShare ?? 1);
 /** The same as a yearly rate on TVL: the pool-wide average, not what one position earns. */
-const feeYield = (p: Pool, w: Span = "h24") => (lpable(p) && p.tvlUsd > 0 && !p.flags.some((f) => f.id === "tvl") ? (lpFees(p, w) / p.tvlUsd) * ((365 * 24) / HOURS[w]) : null);
-const venue = (p: Pool) => p.chain.venue ?? p.dex.name;
+export const feeYield = (p: Pool, w: Span = "h24") => (lpable(p) && p.tvlUsd > 0 && !p.flags.some((f) => f.id === "tvl") ? (lpFees(p, w) / p.tvlUsd) * ((365 * 24) / HOURS[w]) : null);
+export const venue = (p: Pool) => p.chain.venue ?? p.dex.name;
 
 // The view's choices outlive a visit to a pool page.
 const view = { category: "all" as Category, span: "h24" as Span, sort: "fees" as SortKey, down: true, lpOnly: true };
@@ -32,7 +33,7 @@ const boardRows = <T extends Pool>(list: T[], value: (p: T) => string) => list.s
   `<li><a href="#/pool/${esc(p.address)}"><span class="rank">${i + 1}</span><span class="who"><strong>${esc(p.name)}</strong><span class="muted">${esc(venue(p))}</span></span><span class="figure">${value(p)}</span></a></li>`).join("") || `<li class="muted">Nothing qualifies right now.</li>`;
 
 const CATEGORIES: [Category, string][] = [["all", "All"], ["major", "SOL, BTC, ETH"], ["dollar", "Dollar pairs"], ["stock", "Stocks and RWA"], ["new", "New this week"], ["watch", "Watchlist"]];
-const COLUMNS: [SortKey, string][] = [["fee", "Fee tier"], ["tvl", "TVL"], ["volume", "Volume"], ["fees", "LP fees"], ["yield", "Fee yield"], ["risk", "Fees per $1 lost, 90d"], ["change", "24h price"]];
+const COLUMNS: [SortKey, string][] = [["rating", "Rating"], ["fee", "Fee tier"], ["tvl", "TVL"], ["volume", "Volume"], ["fees", "LP fees"], ["yield", "Fee yield"], ["risk", "Fees per $1 lost, 90d"], ["change", "24h price"]];
 
 export async function renderHome() {
   const session = usSession();
@@ -51,6 +52,7 @@ export async function renderHome() {
       <div class="chips" role="group" aria-label="Category" id="home-category">${CATEGORIES.map(([k, l]) => `<button type="button" data-category="${k}" aria-pressed="${k === view.category}">${l}</button>`).join("")}</div>
       <label class="field check"><input type="checkbox" id="home-lp"${view.lpOnly ? " checked" : ""}> Only pools open to LPs</label>
       <div class="table-wrap"><table class="rows" id="home-table" aria-label="The 100 busiest pools"></table></div>
+      <p class="muted">Rating: S is best, F worst. Four grades (did fees pay for the risk, do they arrive steadily, how hard the price works against a position, who is trading) are each read off a fixed scale; the overall one is the second-weakest of them, never more than one letter above the weakest; hover a grade for the four, open the pool for the figures behind them. An opinion from the last 90 days, not advice.</p>
       <p class="muted">Listed tokens only, at least $100K TVL, ranked from CoinGecko's 24-hour volume. LP fees are volume x fee tier x the share of the fee that goes to LPs, with the fee tier read from each pool's Solana account. Fee yield is those fees as a yearly rate on TVL: a pool-wide average over the chosen window, not a forecast and not what one range earns. Fees per $1 lost compares 90 days of those fees with what arbitrage took from liquidity at the price; the pool page shows how it is worked out. Click a column to sort. <a href="#/pools">Search every Solana pool</a></p>
     </section>`;
   const status = $("home-status"), table = $("home-table");
@@ -77,6 +79,7 @@ export async function renderHome() {
   /** Fees earned per dollar lost to arbitrage; the server works these out in the background, so some may be missing. */
   const paid = (p: Pool) => risk[p.address]?.feesPerLoss ?? null;
   const paidCell = (p: Pool) => { const r = risk[p.address]; return !lpable(p) ? "n/a" : !r ? `<span class="muted" title="Still being worked out">…</span>` : ok(r.feesPerLoss) ? `<span class="${r.feesPerLoss >= 1 ? "ok" : "bad"}">$${r.feesPerLoss.toFixed(2)}</span>` : `<span title="${esc(r.why ?? "")}">n/a</span>`; };
+  const ratingCell = (p: Pool) => { const r = risk[p.address]; return !lpable(p) ? "n/a" : !r ? `<span class="muted" title="Still being worked out">…</span>` : r.rating ? `${badge(r.rating.overall, summary(r.rating))}${r.rating.provisional ? `<span title="Provisional: under 30 days of history">*</span>` : ""}` : `<span title="${esc(r.why ?? "")}">n/a</span>`; };
   const done = open.filter((p) => risk[p.address]).length;
   $("home-boards").innerHTML =
     board("board-fees", "Most fees paid to LPs", boardRows([...open].sort(desc(lpFees)), (p) => usd(lpFees(p))), "Dollars paid to LPs in the last 24 hours.") +
@@ -93,7 +96,7 @@ export async function renderHome() {
   }).catch((e) => { const el = document.querySelector("#board-stocks ol"); if (el) el.innerHTML = `<li class="muted">Could not load: ${esc(message(e))}</li>`; });
 
   const value: Record<SortKey, (p: Pool) => number | null> = {
-    fee: (p) => p.chain.feeRate ?? null, tvl: (p) => p.tvlUsd, volume: (p) => p.volumeUsd[view.span] ?? 0,
+    rating: (p) => rank(risk[p.address]?.rating), fee: (p) => p.chain.feeRate ?? null, tvl: (p) => p.tvlUsd, volume: (p) => p.volumeUsd[view.span] ?? 0,
     fees: (p) => (lpable(p) ? lpFees(p, view.span) : null), yield: (p) => feeYield(p, view.span), risk: paid, change: (p) => p.change.h24,
   };
   const draw = () => {
@@ -105,6 +108,7 @@ export async function renderHome() {
       <tbody>${rows.map((p, i) => `<tr data-pool="${esc(p.address)}" tabindex="0">
         <td class="num">${i + 1}</td>
         <td><a href="#/pool/${esc(p.address)}"><strong>${esc(p.name)}</strong></a> <span class="chip">${esc(venue(p))}</span> ${p.chain.kind === "closed" ? `<span class="chip">not open to LPs</span>` : ""} ${flags(p)}</td>
+        <td class="num">${ratingCell(p)}</td>
         <td class="num">${feeCell(p.chain)}</td>
         <td class="num">${usd(p.tvlUsd)}</td>
         <td class="num">${usd(p.volumeUsd[view.span])}</td>
@@ -113,7 +117,7 @@ export async function renderHome() {
         <td class="num">${paidCell(p)}</td>
         <td class="num ${tone(p.change.h24)}">${ok(p.change.h24) ? signedPct(p.change.h24 / 100, 1) : "n/a"}</td>
         <td><button type="button" class="watch" data-watch="${esc(p.address)}" aria-pressed="${watch.has(p.address)}">${watch.has(p.address) ? "Watching" : "Watch"}</button></td>
-      </tr>`).join("") || `<tr><td colspan="10" class="muted">${view.category === "watch" ? "Nothing on the watchlist yet. Press Watch on any row; the list is kept in this browser." : "No pool in this category right now."}</td></tr>`}</tbody>`;
+      </tr>`).join("") || `<tr><td colspan="11" class="muted">${view.category === "watch" ? "Nothing on the watchlist yet. Press Watch on any row; the list is kept in this browser." : "No pool in this category right now."}</td></tr>`}</tbody>`;
   };
   table.onclick = (e) => {
     const target = e.target as Element, sort = target.closest<HTMLElement>("[data-sort]"), watch = target.closest<HTMLElement>("[data-watch]"), row = target.closest<HTMLElement>("tr[data-pool]");

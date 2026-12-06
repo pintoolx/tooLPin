@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { backtest, baseShareAt, feesPerLoss, forecast, gbmInRangeProb, impliedLiquidity, inRangeShare, lvrRate, positionFor, positionValue, rangeAround, realizedVol, robustVol, scan, smoothed, type Candle, type Trade } from "../lib/engine.js";
+import { backtest, baseShareAt, cleanVol, feesPerLoss, forecast, gbmInRangeProb, impliedLiquidity, inRangeShare, lvrRate, positionFor, positionValue, rangeAround, realizedVol, robustVol, scan, smoothed, type Candle, type Trade } from "../lib/engine.js";
 
 const near = (a: number, b: number, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol * Math.max(1, Math.abs(b)), `${a} != ${b}`);
 const candle = (t: number, o: number, h: number, l: number, c: number, vol = 0, q = 1): Candle => [t, o, h, l, c, vol, q];
@@ -165,4 +165,15 @@ test("robust volatility ignores a bad print that doubles the classic figure", ()
   near(robustVol(spiked)!, robustVol(plain)!);
   assert.ok(realizedVol(spiked)! > 2 * realizedVol(plain)!);
   near(robustVol(plain)!, 1.4826 * Math.log(1.01) * Math.sqrt(31557600 / 3600));
+});
+
+test("clean volatility drops a print that is taken straight back, and keeps a move that stays", () => {
+  const closes = Array.from({ length: 400 }, (_, i) => 100 * Math.exp(0.004 * Math.sin(i * 1.7)));
+  const candles = (c: number[]): Candle[] => c.map((v, i) => [i * 3600, v, v, v, v, 1000, 1]);
+  const base = cleanVol(candles(closes))!;
+  const print = [...closes]; print[200] = 60;
+  assert.ok(Math.abs(cleanVol(candles(print))! / base - 1) < 0.02);
+  assert.ok(realizedVol(candles(print))! > 3 * base); // the plain figure is ruined by the same print
+  const shift = closes.map((v, i) => (i >= 200 ? v * 0.6 : v));
+  assert.ok(cleanVol(candles(shift))! > 2 * base); // a fall that is not reversed is real risk
 });

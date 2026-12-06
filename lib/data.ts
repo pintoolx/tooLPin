@@ -2,8 +2,10 @@
 // CoinGecko responses are untyped JSON:API documents; they become typed shapes (lib/types.ts) here.
 import { cg, HttpError, usage } from "./cg.js";
 import { chainInfo } from "./chain.js";
-import { feesPerLoss, impliedLiquidity, robustVol, smoothed, type Candle, type PoolL, type Trade } from "./engine.js";
-import type { CandlesResponse, ChainInfo, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueStats } from "./types.js";
+import { backtest, cleanVol, feesPerLoss, impliedLiquidity, robustVol, smoothed, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
+import { compoundsItself } from "./protocols.js";
+import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats } from "./types.js";
+import { busiestTenth, dailyVolume, grade, heldRange, markout, offPeg, overall, type Check, type Dimension } from "./rating.js";
 import { venueStats } from "./venue.js";
 
 const NET = "/onchain/networks/solana";
@@ -151,7 +153,8 @@ function feeModel(c: ChainInfo, v: VenueStats | null): PoolDetail["feeModel"] {
   const lpTake = c.feeRate != null ? c.feeRate * (c.lpShare ?? 1) : 0;
   const k = c.kind === "dlmm" && v?.lifetimeLpTake && lpTake > 0 ? +(v.lifetimeLpTake / lpTake).toFixed(3) : 1;
   if (k === 1 || !(k > 0.2 && k < 5)) return { k: 1, why: "" };
-  return { k, why: `Meteora reports that LPs in this pool have earned ${(v!.lifetimeLpTake! * 100).toFixed(4)}% of volume over its life, against a base fee of ${(lpTake * 100).toFixed(4)}%: the variable fee makes up the difference.` };
+  const recentK = v?.recentLpTake ? +(v.recentLpTake / lpTake).toFixed(3) : undefined;
+  return { k, ...(recentK && recentK > 0.2 && recentK < 5 ? { recentK } : {}), why: `Meteora reports that LPs in this pool have earned ${(v!.lifetimeLpTake! * 100).toFixed(4)}% of volume over its life, against a base fee of ${(lpTake * 100).toFixed(4)}%: the variable fee makes up the difference.${v!.recentLpTake ? ` Over the last 24 hours it was ${(v!.recentLpTake * 100).toFixed(4)}%.` : ""}` };
 }
 
 /** Pool page: market data, on-chain fee tier, liquidity estimates, token health, recent flow. */
@@ -231,53 +234,152 @@ export async function candles(address: string, tf = "hour", agg = "1", days: str
   return { step, candles: out, requestedFrom: from, firstTs: out[0]?.[0] ?? null };
 }
 
-/** Pool liquidity implied by trades at up to 30 evenly spaced moments in the past `days`. */
-export async function liquidityHistory(address: string, days: string | number = 30, feeRate: string | number = 0, quote?: string): Promise<LiquidityHistory> {
-  const quoteMint: string = quote ?? (await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300)).data.relationships.quote_token.data.id.replace(/^solana_/, "");
-  const span = Math.min(Math.max(Number(days) || 30, 1), 180);
+/** Up to 900 trades around midnight UTC on up to 30 evenly spaced days in the past `days`. Past windows are cached for good. */
+async function tradeSamples(address: string, days: number, quoteMint: string): Promise<{ t: number; trades: PoolTrade[] }[]> {
+  const span = Math.min(Math.max(days || 30, 1), 180);
   const every = Math.ceil(span / 30) * DAY;
   const today = Math.floor(Date.now() / 1000 / DAY) * DAY;
   const iso = (t: number) => new Date(t * 1000).toISOString().slice(0, 16);
   const stamps: number[] = [];
   // A fixed grid of days, so tomorrow's request reuses today's samples instead of shifting them all.
   for (let t = Math.ceil((today - span * DAY) / every) * every; t < today; t += every) stamps.push(t);
-  const samples = await Promise.all(stamps.map(async (t): Promise<[number, number] | null> => {
-    // The last 900 trades before noon UTC of the sample day.
-    const raw = await tradePages(`${NET}/pools/${address}/trades/range?from=${iso(t - DAY / 2)}&to=${iso(t + DAY / 2)}&per_page=300`, 3, Infinity).catch(() => []);
-    const trades = toTrades(raw, quoteMint);
-    const est = trades.length >= 150 ? implied(trades, Number(feeRate) || 0) : null;
-    return est ? [t, est.L] : null;
+  return Promise.all(stamps.map(async (t) => ({ t, trades: toTrades(await tradePages(`${NET}/pools/${address}/trades/range?from=${iso(t - DAY / 2)}&to=${iso(t + DAY / 2)}&per_page=300`, 3, Infinity).catch(() => []), quoteMint) })));
+}
+const liquidityFrom = (sampled: { t: number; trades: PoolTrade[] }[], feeRate: number) =>
+  sampled.flatMap(({ t, trades }): [number, number][] => { const est = trades.length >= 150 ? implied(trades, feeRate) : null; return est ? [[t, est.L]] : []; });
+
+/** Pool liquidity implied by trades at up to 30 evenly spaced moments in the past `days`. */
+export async function liquidityHistory(address: string, days: string | number = 30, feeRate: string | number = 0, quote?: string): Promise<LiquidityHistory> {
+  const quoteMint: string = quote ?? (await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300)).data.relationships.quote_token.data.id.replace(/^solana_/, "");
+  const sampled = await tradeSamples(address, Number(days), quoteMint);
+  return { samples: liquidityFrom(sampled, Number(feeRate) || 0), requested: sampled.length };
+}
+
+/**
+ * Flow quality from the sampled trades: each is marked against the pool's own price five minutes later, read from
+ * one-minute candles (the median of three closes, so one bad print cannot set the reference).
+ */
+async function flow(address: string, sampled: { t: number; trades: PoolTrade[] }[]) {
+  const closes = new Map<number, number>(), marked: PoolTrade[] = [], top5: number[] = [];
+  await Promise.all(sampled.filter((s) => s.trades.length >= 50).map(async ({ trades }) => {
+    const last = Math.floor(trades.at(-1)!.t / 60) * 60 + 360, first = Math.max(Math.floor(trades[0].t / 60) * 60, last - 999 * 60);
+    const json = await cg(`${NET}/pools/${address}/ohlcv/minute?aggregate=1&limit=${(last - first) / 60 + 1}&before_timestamp=${last}&currency=token&include_empty_intervals=true`, Infinity).catch(() => null);
+    for (const [t, , , , c] of (json?.data?.attributes?.ohlcv_list ?? []) as number[][]) if (c > 0) closes.set(t, c);
+    const used = trades.filter((x) => x.t >= first), by = new Map<string, number>();
+    for (const x of used) by.set(x.from, (by.get(x.from) ?? 0) + x.usd);
+    const total = used.reduce((s, x) => s + x.usd, 0);
+    if (total > 0) top5.push([...by.values()].sort((a, b) => b - a).slice(0, 5).reduce((a, b) => a + b, 0) / total);
+    marked.push(...used);
   }));
-  return { samples: samples.filter((s) => s !== null), requested: stamps.length };
+  const later = (t: number) => {
+    const m = Math.floor(t / 60) * 60, v = [240, 300, 360].flatMap((s) => closes.get(m + s) ?? []);
+    return v.length ? v.sort((a, b) => a - b)[Math.floor(v.length / 2)] : null;
+  };
+  return { marked: markout(marked, later), top5: top5.length ? top5.sort((a, b) => a - b)[Math.floor(top5.length / 2)] : null };
 }
 
 /** Yearly volatility of hourly closes, by the median move, below which a pair counts as pegged. Measured pools fall under 4% or over 20%. */
 const STABLE_VOL = 0.05;
 
-/** Fees per dollar of arbitrage loss over the last 90 days of hourly candles; the overview passes the pool it already holds. */
+const pc = (v: number, digits = 0) => `${(v * 100).toFixed(digits)}%`;
+const money = (v: number) => `$${new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(v)}`;
+
+/** The safety gate: things that make a pool unsafe to hold whatever it earns. */
+function gateChecks(p: Pool, tokens: TokenHealth[], venue: VenueStats | null, premium: number | null): Check[] {
+  const out: Check[] = [];
+  for (const t of tokens) {
+    // CoinGecko reports each authority as "yes" or "no".
+    const listed = !!t.coinId, freeze = t.freezeAuthority === "yes", mint = t.mintAuthority === "yes";
+    if (listed && (freeze || mint)) out.push({ level: "note", text: `${t.symbol} can be ${[mint ? "minted" : "", freeze ? "frozen" : ""].filter(Boolean).join(" and ")} by its issuer, as issued assets usually can.` });
+    if (!listed && freeze) out.push({ level: "fail", text: `${t.symbol} is not listed on CoinGecko and an authority can freeze it in your wallet.` });
+    if (!listed && mint) out.push({ level: "caution", text: `${t.symbol} is not listed on CoinGecko and its supply can still be increased.` });
+    if (!listed && (t.top10Pct ?? 0) > 70) out.push({ level: "caution", text: `${t.symbol}: the ten largest holders own ${t.top10Pct!.toFixed(0)}% of the supply.` });
+  }
+  if (!tokens.length) out.push({ level: "caution", text: "Token authorities and holders could not be read for this pool." });
+  else if (tokens.every((t) => t.coinId && t.freezeAuthority !== "yes" && t.mintAuthority !== "yes")) out.push({ level: "ok", text: "Both tokens are listed on CoinGecko and neither can be minted or frozen." });
+  if (p.flags.some((f) => f.id === "tvl")) out.push({ level: "fail", text: "TVL looks unreliable: almost no volume against a large reported reserve." });
+  else if (p.tvlUsd < 50000) out.push({ level: "caution", text: `Thin pool: ${money(p.tvlUsd)} of liquidity, so one large LP or trade changes every figure here.` });
+  if (p.flags.some((f) => f.id === "new")) out.push({ level: "caution", text: "Pool is under 72 hours old." });
+  out.push(p.chain.verified === false ? { level: "caution", text: "The fee tier is assumed or taken from the venue's API, not read from the pool's account." } : { level: "ok", text: "Fee tier and LP share read from the pool's Solana account." });
+  if (venue && venue.volume24h > 0 && p.volumeUsd.h24 > 0) {
+    const ratio = p.volumeUsd.h24 / venue.volume24h;
+    out.push(ratio > 1.5 || ratio < 0.67 ? { level: "caution", text: `24h volume disagrees between sources: CoinGecko ${money(p.volumeUsd.h24)}, ${venue.source} ${money(venue.volume24h)}.` } : { level: "ok", text: `24h volume agrees with the ${venue.source} to within ${Math.abs(ratio - 1) < 0.1 ? "10%" : "50%"}.` });
+  }
+  if (premium != null && Math.abs(premium) > 0.03) out.push({ level: "caution", text: `The tokenized stock trades ${pc(Math.abs(premium), 1)} ${premium > 0 ? "above" : "below"} its reference price.` });
+  return out;
+}
+
+/**
+ * Fees per dollar of arbitrage loss over the last 90 days of hourly candles, and the pool's rating from the same data.
+ * The overview passes the pool it already holds.
+ */
 export async function risk(address: string, known?: Pool): Promise<PoolRisk> {
   const none = (why: string, days = 0, samples = 0): PoolRisk => ({ feesPerLoss: null, days, samples, why });
   const onChain = known ?? (await withChain([await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex`, 300).then((j) => mapPool(j.data, index(j)))]))[0];
   if (onChain.chain.kind === "closed") return none("not open to LPs");
   const venue = await venueStats(address, onChain.chain);
-  const { chain, quote } = venueFee(onChain, venue);
+  const p = venueFee(onChain, venue), { chain, quote } = p;
   if (chain.feeRate == null) return none("needs a fee tier");
-  const [{ candles: hourly }, history] = await Promise.all([candles(address, "hour", "1", 90), liquidityHistory(address, 90, chain.feeRate, quote.mint)]);
-  const days = Math.round(hourly.length / 24), samples = history.samples.length;
+  const [{ candles: hourly }, sampled, info, stockMints] = await Promise.all([
+    candles(address, "hour", "1", 90), tradeSamples(address, 90, quote.mint),
+    cg(`${NET}/pools/${address}/info`, 3600).catch(() => ({ data: [] })), rwaMints().catch(() => new Map<string, StockRef>()),
+  ]);
+  const history = liquidityFrom(sampled, chain.feeRate);
+  const days = Math.round(hourly.length / 24), samples = history.length;
   if (hourly.length < 48) return none("under two days of history", days, samples);
   // Two dollar tokens, or a staked token against its base, barely move: what the candles show is the bounce
-  // between ticks, not arbitrage loss, so the ratio would be noise.
-  if ((robustVol(hourly) ?? 0) < STABLE_VOL) return none("price too stable to measure", days, samples);
+  // between ticks, not arbitrage loss, so the ratio would be noise. Those pairs are rated on their own measures.
+  const typical = robustVol(hourly) ?? 0, pegged = typical < STABLE_VOL, vol = cleanVol(hourly) ?? typical;
   // Too few trades to sample the past: fall back to today's liquidity, read on chain or, for a constant-product
   // pool, worked out exactly from its reserves as sqrt(x * y).
-  let poolL: PoolL | undefined = samples >= 3 ? smoothed(history.samples) : chain.liquidity;
+  let poolL: PoolL | undefined = samples >= 3 ? smoothed(history) : chain.liquidity;
   if (!poolL && chain.kind === "full" && !venue?.range) {
     const c = mapPool((await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex&include_volume_breakdown=true&include_composition=true`, 300)).data, new Map()).composition;
     if (c && c.base > 0 && c.quote > 0) poolL = Math.sqrt(c.base * c.quote);
   }
-  if (!poolL) return none("no liquidity estimate", days, samples);
-  const ratio = feesPerLoss(hourly, poolL, chain.feeRate * (chain.lpShare ?? 1) * feeModel(chain, venue).k);
-  return ratio == null ? none("price did not move", days, samples) : { feesPerLoss: ratio, days, samples };
+  const k = feeModel(chain, venue).k, lpShare = chain.lpShare ?? 1, lpTake = chain.feeRate * lpShare * k;
+  const ratio = pegged || !poolL ? null : feesPerLoss(hourly, poolL, lpTake);
+  const why = pegged ? "price too stable to measure" : !poolL ? "no liquidity estimate" : ratio == null ? "price did not move" : undefined;
+
+  // Fee yield on today's TVL over the last `n` days of candles, as a yearly rate.
+  const tvlOk = p.tvlUsd > 0 && !p.flags.some((f) => f.id === "tvl");
+  const yieldOver = (n: number) => { const rows = hourly.slice(-n * 24); return tvlOk && rows.length >= 24 ? (rows.reduce((s, c) => s + c[5], 0) * lpTake / p.tvlUsd) * (365 * 24 / rows.length) : null; };
+  const y7 = yieldOver(7), y30 = yieldOver(30);
+  const yields: [string, string][] = [["Fee yield on today's TVL, 7 days", y7 == null ? "n/a" : pc(y7, 1)], ["Fee yield on today's TVL, 30 days", y30 == null ? "n/a" : pc(y30, 1)]];
+  const profit: Dimension = pegged
+    ? { id: "profit", scale: "feeYield", value: y30, grade: y30 == null ? null : grade(y30, "feeYield"), facts: [yields[0], ["Why this measure", "The price barely moves, so loss to arbitrage is too small to measure. What is left to judge is the yield."]], ...(y30 == null ? { why: "TVL is not reliable enough to work out a yield." } : {}) }
+    : { id: "profit", scale: "feesPerLoss", value: ratio, grade: ratio == null ? null : grade(ratio, "feesPerLoss"), facts: [...yields, ["Pool liquidity used", samples >= 3 ? `${samples} trade-implied samples over ${days} days` : "today's liquidity, held throughout"]], ...(ratio == null ? { why } : {}) };
+
+  const daily = dailyVolume(hourly), burst = busiestTenth(daily), Ls = history.map((s) => s[1]);
+  const income: Dimension = { id: "income", scale: "busiestTenth", value: burst, grade: burst == null ? null : grade(burst, "busiestTenth"), ...(burst == null ? { why: "Needs at least ten whole days of trading." } : {}), facts: burst == null ? [] : [
+    ["Whole days measured", String(daily.length)],
+    ["A typical day against the average day", pc([...daily].sort((a, b) => a - b)[Math.floor(daily.length / 2)] / (daily.reduce((a, b) => a + b, 0) / daily.length))],
+    ...(samples >= 3 ? [["Liquidity at the price, highest against lowest sample", `${(Math.max(...Ls) / Math.min(...Ls)).toFixed(1)}x`] as [string, string]] : []),
+  ] };
+
+  const stock = stockMints.has(p.base.mint) || stockMints.has(p.quote.mint);
+  const premium = stock ? (await stocks().catch(() => null))?.assets.flatMap((a) => a.pools).find((x) => x.address === address)?.premium ?? null : null;
+  const peg = pegged ? offPeg(hourly) : null, held = pegged ? null : heldRange(hourly);
+  const price: Dimension = pegged
+    ? { id: "price", scale: "offPeg", value: peg?.worst ?? null, grade: peg ? grade(peg.worst, "offPeg") : null, facts: peg ? [["Hours more than 0.5% from that norm", pc(peg.share, 1)], ["Typical hourly move, yearly rate", pc(typical, 1)]] : [], ...(peg ? {} : { why: "Needs four days of hourly prices." }) }
+    : { id: "price", scale: "volatility", value: vol, grade: grade(vol, "volatility"), facts: [
+      ["Typical hourly move alone, yearly rate", pc(typical)],
+      ...(held ? [["A range 10% either side, left within 7 days", `${pc(held.left)} of ${held.windows} daily starts`], ["Impermanent loss of that range after 7 days, typical", pc(held.medianIl, 2)], ["Impermanent loss of that range after 7 days, worst", pc(held.worstIl, 2)]] as [string, string][] : []),
+      ...(premium != null ? [["Gap to the stock's reference price now", `${premium > 0 ? "+" : ""}${pc(premium, 2)}`] as [string, string]] : []),
+    ] };
+
+  const f = await flow(address, sampled), m = f.marked;
+  const net = m ? m.rate - chain.feeRate * k * (1 - lpShare) : null; // the protocol's cut never reaches LPs
+  const flowDim: Dimension = { id: "flow", scale: "feeKept", value: m && m.trades >= 300 ? net! / lpTake : null, grade: m && m.trades >= 300 ? grade(net! / lpTake, "feeKept") : null, ...(m && m.trades >= 300 ? {} : { why: "Too few trades with a price five minutes later." }), facts: m ? [
+    ["Liquidity's result per $10,000 traded, fee included", `${net! < 0 ? "-" : ""}$${Math.abs(net! * 1e4).toFixed(2)}`], ["LP fee per $10,000 traded", `$${(lpTake * 1e4).toFixed(2)}`],
+    ["Trades measured", `${m.trades.toLocaleString("en")} worth ${money(m.usd)}, on ${sampled.filter((s) => s.trades.length >= 50).length} days`],
+    ...(f.top5 != null ? [["Five largest traders' share of volume, typical sample", pc(f.top5)] as [string, string]] : []),
+  ] : [] };
+
+  const checks = gateChecks(p, (info.data ?? []).map(tokenHealth), venue, premium);
+  const gate = checks.some((c) => c.level === "fail") ? "fail" : checks.some((c) => c.level === "caution") ? "caution" : "pass";
+  const dims = [profit, income, price, flowDim];
+  return { feesPerLoss: ratio, days, samples, ...(why ? { why } : {}), rating: { ...overall(dims, gate, days), days, gate, checks, dims } };
 }
 
 /**
@@ -299,6 +401,8 @@ export async function modelInputs(address: string, days: number, hourly = false)
 }
 
 const riskDone = new Map<string, PoolRisk>();
+/** A table needs the grades, not the reasoning behind them: that is loaded with the pool page. */
+const brief = (r: PoolRisk): PoolRisk => (r.rating ? { ...r, rating: { ...r.rating, checks: [], dims: r.rating.dims.map((x) => ({ ...x, facts: [] })) } } : r);
 let riskRun: Promise<void> | null = null, riskAt = 0;
 /**
  * Works through the overview's pools in the background, one at a time, at most once every six hours.
@@ -335,7 +439,7 @@ export async function top(): Promise<{ pools: TopPool[]; risk: Record<string, Po
   // One on-chain lookup for all of them: public RPC endpoints reject bursts of parallel calls.
   const withFees = await withChain(pools);
   refreshRisk(withFees.filter((p) => p.chain.kind !== "closed"));
-  return { risk: Object.fromEntries(withFees.flatMap((p) => { const r = riskDone.get(p.address); return r ? [[p.address, r]] : []; })), pools: withFees.map((p) => {
+  return { risk: Object.fromEntries(withFees.flatMap((p) => { const r = riskDone.get(p.address); return r ? [[p.address, brief(r)]] : []; })), pools: withFees.map((p) => {
     const tags: Tag[] = [];
     if (stockMints.has(p.base.mint) || stockMints.has(p.quote.mint)) tags.push("stock");
     else if (dollar(p.baseUsd) && dollar(p.quoteUsd)) tags.push("dollar");
@@ -360,9 +464,10 @@ export async function peers(address: string): Promise<Peers> {
   const pair = new Set([p.base.mint, p.quote.mint]);
   const same = pages.flatMap((list) => { const included = index(list); return (list.data ?? []).map((d: any) => mapPool(d, included)); })
     .filter((x: PoolMarket) => pair.has(x.base.mint) && pair.has(x.quote.mint) && x.tvlUsd >= 10000);
+  const pools = await withChain(same);
   return {
-    base: p.base.symbol, hedgeId,
-    pools: await withChain(same),
+    base: p.base.symbol, hedgeId, pools,
+    risk: Object.fromEntries(pools.flatMap((x) => { const r = riskDone.get(x.address); return r ? [[x.address, brief(r)]] : []; })),
     perps: (perps as any[]).filter((d) => d.open_interest > 0 && d.funding_rate != null).slice(0, 5).map(perpOf),
   };
 }
@@ -429,4 +534,44 @@ export async function stocks(): Promise<{ assets: StockAsset[] }> {
 export async function status(): Promise<Status> {
   const k = await cg("/key", 60);
   return { plan: k.plan, monthlyCredit: k.monthly_call_credit, used: k.current_total_monthly_calls, remaining: k.current_remaining_monthly_calls, session: usage };
+}
+
+/**
+ * The same position replayed on every venue that lists this pair: the six deepest pools, hourly candles.
+ * `lower` and `upper` are the range bounds as multiples of the entry price; a full-range venue ignores them.
+ */
+export async function compare(address: string, o: { depositUsd: number; days: number; lower: number; upper: number; strategy: Strategy }): Promise<{ rows: CompareRow[] }> {
+  const { pools } = await peers(address);
+  const mine = pools.find((p) => p.address === address);
+  const list = pools.filter((p) => p.chain.kind !== "closed").sort((a, b) => b.tvlUsd - a.tvlUsd).slice(0, 6);
+  const rows: CompareRow[] = [];
+  for (const p of list) {
+    const row = { address: p.address, venue: p.chain.venue ?? p.dex.name, feeRate: p.chain.feeRate ?? null, lpShare: p.chain.lpShare ?? 1 };
+    try {
+      const m = await modelInputs(p.address, o.days, true), P0 = m.candles[0][1], compounds = compoundsItself(p.chain.venue);
+      // A venue may quote the pair the other way round, which turns the range upside down.
+      const [lo, hi] = mine && p.base.mint !== mine.base.mint ? [1 / o.upper, 1 / o.lower] : [o.lower, o.upper];
+      const [Pa, Pb] = m.full ? [0, Infinity] : [P0 * lo, P0 * hi];
+      const strategy: Strategy = m.full ? { trigger: "never", compoundHours: compounds ? 1e-6 : o.strategy.compoundHours === Infinity ? 0 : o.strategy.compoundHours ?? 0, txCostUsd: compounds ? 0 : o.strategy.txCostUsd ?? 0 } : { ...o.strategy, swapCost: p.chain.feeRate ?? 0 };
+      const b = backtest({ candles: m.candles, depositUsd: o.depositUsd, Pa, Pb, feeRate: m.feeRate, lpShare: m.lpShare, poolL: m.poolL, strategy });
+      rows.push({ ...row, feeRate: m.pool.chain.feeRate ?? null, lpShare: m.lpShare, full: m.full, compounds, days: b.days, netUsd: b.netVsHodlUsd, feesUsd: b.feesUsd, ilUsd: b.ilUsd, costsUsd: b.costsUsd, timeInRange: b.timeInRange, rebalances: b.rebalances });
+    } catch (e) { rows.push({ ...row, error: (e as Error).message.slice(0, 120) }); }
+  }
+  return { rows };
+}
+
+let volumesMemo: { at: number; series: VenueSeries[] } | null = null;
+/** Thirty days of daily volume per Solana venue. CoinGecko reports exchange volume in BTC; each day is converted at that day's BTC price. */
+export async function venueVolumes(): Promise<{ series: VenueSeries[] }> {
+  if (volumesMemo && Date.now() - volumesMemo.at < 3600e3) return { series: volumesMemo.series };
+  const ids = [...new Set(Object.values(EXCHANGE))];
+  const [btc, ...rest] = await Promise.all([
+    cg(`/coins/bitcoin/market_chart?vs_currency=usd&days=31&interval=daily`, 3600),
+    ...ids.map((id) => Promise.all([cg(`/exchanges/${id}`, 86400), cg(`/exchanges/${id}/volume_chart?days=30`, 3600)]).catch(() => null)),
+  ]);
+  const price = new Map<number, number>((btc.prices as [number, number][]).map(([t, v]) => [Math.floor(t / 86400e3), v]));
+  const last = (btc.prices as [number, number][]).at(-1)?.[1] ?? 0;
+  const series = rest.flatMap((r, i): VenueSeries[] => (r ? [{ id: ids[i], name: String(r[0].name), points: (r[1] as [number, string][]).map(([t, v]) => [t / 1000, Number(v) * (price.get(Math.floor(t / 86400e3)) ?? last)]) }] : []));
+  volumesMemo = { at: Date.now(), series };
+  return { series };
 }
