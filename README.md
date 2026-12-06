@@ -259,11 +259,12 @@ the tests all load the same compiled module.
   pool trades too rarely to sample past liquidity, today's liquidity is held through the period and
   the page says so.
 - A rating is an opinion formed from the last 90 days, not advice or a forecast. Its cut-offs are
-  judgements, printed with every grade. Grades are spread on purpose: of the 613 listed pools rated on 2026-12-06,
-  under 2% were S and about a third were F, after a quarter in which prices fell sharply. Most
-  of the F grades are idle pools in the long tail (123 of 197 traded under $10,000 a day).
-  Another 51 pools were not rated because their fee tier could not be read, and 86 were graded
-  on three dimensions because they had too few trades to mark. Markout uses sampled trades and one-minute candles, so it is an estimate.
+  judgements, printed with every grade. Grades are spread on purpose: of the 611 listed pools rated on 2026-12-06,
+  6 were S, 23 A, 80 B, 135 C, 125 D and 242 F, after a quarter in which prices fell sharply.
+  Most F grades are idle pools in the long tail: 152 of them traded under $10,000 that day, and
+  108 pools failed a check, nearly all of them for fees under 0.5% a year on their TVL. Another
+  51 pools were not rated because their fee tier could not be read, and 86 were graded on three
+  dimensions because they had too few trades to mark. Markout uses sampled trades and one-minute candles, so it is an estimate.
 - The table of how venues pay LPs comes from their documentation as read in December 2026 and can
   go out of date; fee tier and LP share on a pool page are read from the pool's account instead.
   Opening costs are described, not charged, unless a figure is entered. DLMM's bin shapes (spot,
