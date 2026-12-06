@@ -149,7 +149,8 @@ export const OVERALL_CUTS = [4.25, 3.5, 2.75, 2, 1.25];
 
 /**
  * Overall grade: the average of the graded dimensions' points read off OVERALL_CUTS, but never more than
- * two letters above the weakest. At least three of the four must be graded.
+ * two letters above the weakest, and S only when every graded dimension is A or better. At least three of
+ * the four must be graded.
  */
 export function overall(dims: Dimension[], gate: Rating["gate"], days: number): Pick<Rating, "overall" | "weakest" | "provisional" | "why"> {
   if (days < 14) return { overall: null, weakest: null, provisional: false, why: "Not rated: under 14 days of history." };
@@ -157,6 +158,7 @@ export function overall(dims: Dimension[], gate: Rating["gate"], days: number): 
   if (graded.length < 3) return { overall: null, weakest: null, provisional: false, why: "Not rated: fewer than three of the four dimensions could be measured." };
   const worst = graded.reduce((a, b) => (points(b.grade!) < points(a.grade!) ? b : a));
   const average = graded.reduce((t, d) => t + points(d.grade!), 0) / graded.length, read = OVERALL_CUTS.findIndex((c) => average >= c);
-  const lifted = GRADES[Math.max(read < 0 ? 5 : read, GRADES.indexOf(worst.grade!) - 2)];
+  // S is kept for pools with no soft spot: every graded dimension at A or better.
+  const lifted = GRADES[Math.max(read < 0 ? 5 : read, GRADES.indexOf(worst.grade!) - 2, points(worst.grade!) < 4 ? 1 : 0)];
   return { overall: gate === "fail" ? "F" : lifted, weakest: gate === "fail" ? null : worst.id, provisional: days < 30, ...(gate === "fail" ? { why: "F: the pool fails one of the checks." } : {}) };
 }

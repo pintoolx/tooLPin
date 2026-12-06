@@ -24,7 +24,7 @@ for every pool on the page by a background run. The table sorts on any column, s
 and again each day; any other pool is rated when its page is opened, and the grade is kept. A pool gets a letter, S (best) to F, for each of four questions an LP asks,
 and one overall. Each grade is worth points (S 5 down to F 0) and the overall grade is read from
 their total: 17 of 20 is S, 14 A, 11 B, 8 C, 5 D. It is never more than two letters above the
-weakest grade: strengths make up for a soft spot, not for a serious one, because a strong yield
+weakest grade, and S only when every grade is A or better: strengths make up for a soft spot, not for a serious one, because a strong yield
 does not pay back a price that leaves every range. Profitability: fees earned per $1 lost to arbitrage, or the 30-day fee yield when that grades
 lower (pegged pairs: fee yield).
 Income stability: how much of the volume came on the busiest tenth of days. Price risk: 90-day
@@ -259,10 +259,10 @@ the tests all load the same compiled module.
   pool trades too rarely to sample past liquidity, today's liquidity is held through the period and
   the page says so.
 - A rating is an opinion formed from the last 90 days, not advice or a forecast. Its cut-offs are
-  judgements, printed with every grade. Grades are spread on purpose: of the 611 listed pools rated on 2026-12-06,
-  6 were S, 23 A, 80 B, 135 C, 125 D and 242 F, after a quarter in which prices fell sharply.
-  Most F grades are idle pools in the long tail: 152 of them traded under $10,000 that day, and
-  108 pools failed a check, nearly all of them for fees under 0.5% a year on their TVL. Another
+  judgements, printed with every grade. Grades are spread on purpose: of the 610 listed pools rated on 2026-12-06,
+  3 were S, 26 A, 79 B, 135 C, 126 D and 241 F, after a quarter in which prices fell sharply.
+  Most F grades are idle pools in the long tail: 151 of them traded under $10,000 that day, and
+  102 failed a check, nearly all of them for fees under 0.5% a year on their TVL. Another
   51 pools were not rated because their fee tier could not be read, and 86 were graded on three
   dimensions because they had too few trades to mark. Markout uses sampled trades and one-minute candles, so it is an estimate.
 - The table of how venues pay LPs comes from their documentation as read in December 2026 and can

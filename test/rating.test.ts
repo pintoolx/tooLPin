@@ -63,6 +63,7 @@ test("overall: average of the grades' points, at most two letters above the weak
   const dims = [dim("profit", "A"), dim("income", "S"), dim("price", "D"), dim("flow", null)];
   assert.deepEqual(overall(dims, "pass", 90), { overall: "B", weakest: "price", provisional: false }); // 10 of 15 points
   assert.equal(of("A", "A", "S", "A"), "S"); // 17 of 20
+  assert.equal(of("S", "A", "B", "S"), "A"); // 17 of 20, but S needs every grade at A or better
   assert.equal(of("A", "B", "S", "A"), "A"); // 16 of 20
   assert.equal(of("B", "B", "C", "C"), "C"); // 10 of 20
   assert.equal(of("B", "C", "B", "A"), "B"); // 12 of 20: strengths make up for a soft spot
