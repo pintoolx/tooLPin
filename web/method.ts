@@ -1,6 +1,9 @@
 // How the numbers are checked: the validation results, what each figure means, and the known limits.
 // The same results are in the README; this page is for visitors who never open the repository.
-import { app } from "./util.js";
+import type { PoolRisk, TopPool } from "../lib/types.js";
+import { lpable, lpFees, venue } from "./home.js";
+import { ratingCell } from "./rating.js";
+import { api, app, esc, ok, pct, usd } from "./util.js";
 
 const CHECKS: [check: string, result: string][] = [
   ["Modelled LP fees against the pool's own on-chain fee-growth counter, 5-minute window, 4 pools", "Model / chain between 0.988 and 1.009 (Orca SOL/USDC, Orca cbBTC/USDC, Raydium CLMM SOL/USDC, Raydium CLMM USD1/USDC)"],
@@ -16,7 +19,7 @@ const CHECKS: [check: string, result: string][] = [
 
 const TERMS: [term: string, meaning: string][] = [
   ["Fee APR", "Fees paid to LPs over the last 24 hours as a yearly rate on the pool's TVL. A pool-wide average: a concentrated position earns more or less."],
-  ["Fees per $1 lost", "Over 90 days, what liquidity at the price earned in fees for each dollar it lost to arbitrage (loss-versus-rebalancing). Below $1, LPs were not paid for the risk."],
+  ["Fees per $1 lost", "Over 90 days, what liquidity at the price earned in fees for each dollar it lost to arbitrage (loss-versus-rebalancing). Below $1, fees did not cover the arbitrage loss."],
   ["Arbitrage cost a day", "For a position: the loss-versus-rebalancing expected at the pool's 30-day volatility, while the position is in range. It is a model estimate."],
   ["Chance in range in 7 days", "From the 30-day volatility, assuming no trend. Wide ranges are almost certain; ranges a few percent wide often are not."],
   ["Rating", "Four grades on fixed scales, each printed with the figure behind it: profitability, income stability, price risk, flow quality. The overall grade is read from their points, held to two letters above the weakest, and S only when every grade is A or better. A failed check makes it F."],
@@ -29,6 +32,7 @@ export function renderMethod() {
       <h1>How the numbers <span>are checked.</span></h1>
       <p>Every figure starts from CoinGecko market data and the pool's own Solana account. Where an independent record exists, the figure was compared with it. All checks are reproducible from the repository.</p>
     </section>
+    <section class="panel example" id="method-example"><span class="eyebrow">A live example</span><p class="muted">Loading today's pools…</p></section>
     <section class="panel"><h2>Checked against independent records</h2>
       <div class="table-wrap"><table class="wrap"><thead><tr><th>Check</th><th>Result</th></tr></thead><tbody>${CHECKS.map(([c, r]) => `<tr><td>${c}</td><td>${r}</td></tr>`).join("")}</tbody></table></div>
       <p class="muted">The fee-growth check tests all the inputs together. The counter is the venue's own record of fees per unit of liquidity, so a match means volume, fee tier, LP share and liquidity are all right.</p>
@@ -57,4 +61,26 @@ export function renderMethod() {
         <li>CoinGecko's pool history on Solana starts on 2026-04-30 for the largest pools; those pools are flagged.</li>
       </ul>
     </section>`;
+  example();
+}
+
+/** Why fee APR is not what an LP keeps, on a real pool: the one paying the most fees whose LPs still lost more to
+ *  arbitrage than the fees paid back. */
+async function example() {
+  const { pools, risk } = await api<{ pools: TopPool[]; risk: Record<string, PoolRisk> }>("/api/top").catch(() => ({ pools: [] as TopPool[], risk: {} as Record<string, PoolRisk> }));
+  const el = document.getElementById("method-example");
+  if (!el) return; // the visitor has moved on
+  const p = pools.filter((x) => lpable(x) && ok(x.feeApr24h) && x.tvlUsd >= 1e6 && !x.tags.includes("dollar") && ok(risk[x.address]?.feesPerLoss) && risk[x.address].feesPerLoss! < 1)
+    .sort((a, b) => lpFees(b) - lpFees(a))[0];
+  if (!p) { el.remove(); return; }
+  const r = risk[p.address], back = r.feesPerLoss!;
+  el.innerHTML = `
+    <span class="eyebrow">A live example: ${esc(p.name)} on ${esc(venue(p))}</span>
+    <h2>Fee APR does not show what LPs lose to arbitrage</h2>
+    <div class="steps">
+      <div><span class="eyebrow">1. Fee APR</span><div class="big">${pct(p.feeApr24h, 0)}</div><p class="muted">Last 24 hours: ${usd(lpFees(p))} paid to LPs on ${usd(p.tvlUsd)} TVL.</p></div>
+      <div><span class="eyebrow">2. Fees per $1 lost to arbitrage</span><div class="big bad">$${back.toFixed(2)}</div><p class="muted">Paid back in fees for every $1 its LPs lost to arbitrage over the last ${r.days >= 90 ? 90 : r.days} days, with liquidity at the price.</p></div>
+      <div><span class="eyebrow">3. Rating</span><div class="big">${ratingCell(r, true, "")}</div><p class="muted">Fees covered ${pct(back, 0)} of the arbitrage loss. The grade combines this with three other measures, each on a fixed, published scale.</p></div>
+    </div>
+    <div class="actions"><a class="primary" href="#/pool/${esc(p.address)}">Open this pool</a><a class="secondary" href="#/pool/${esc(p.address)}?range=0.1&days=30&run=1">Backtest $10,000 in it</a></div>`;
 }

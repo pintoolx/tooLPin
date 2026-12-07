@@ -61,7 +61,7 @@ export async function renderProtocols() {
   $("pr-status").textContent = done < list.length ? `Ratings and fees per $1 lost are worked out in the background: ${done} of ${list.length} pools so far. Reload in a few minutes.` : "";
 
   const paid = (p: TopPool) => (p.tags.includes("dollar") ? null : risk[p.address]?.feesPerLoss ?? null);
-  const grades = (rows: TopPool[]) => GRADES.map((g) => { const n = rows.filter((p) => risk[p.address]?.rating?.overall === g).length; return n ? `${badge(g)}<span class="count">${n}</span>` : ""; }).join("") || `<span class="muted">none yet</span>`;
+  const grades = (rows: TopPool[]) => GRADES.map((g) => { const n = rows.filter((p) => risk[p.address]?.rating?.overall === g).length; return n ? `<span class="pair">${badge(g)}<span class="count">${n}</span></span>` : ""; }).join("") || `<span class="muted">none yet</span>`;
   const cells = (rows: TopPool[]) => {
     const cut = rows.map((p) => p.chain.lpShare ?? 1), lo = Math.min(...cut), hi = Math.max(...cut), n = rows.map(paid).filter(ok).length;
     return `<td class="num">${rows.length}</td><td class="num">${usd(sum(rows, (p) => p.tvlUsd))}</td><td class="num">${usd(sum(rows, (p) => p.volumeUsd.h24 ?? 0))}</td><td class="num">${usd(sum(rows, lpFees))}</td>
@@ -75,8 +75,8 @@ export async function renderProtocols() {
     table.innerHTML = `<thead><tr><th>Protocol</th><th class="num">Pools</th><th class="num">TVL</th><th class="num">Volume, 24h</th><th class="num">LP fees, 24h</th><th class="num">Share</th><th class="num">LPs' cut</th><th class="num">Fee yield</th><th class="num">Fees per $1 lost</th><th>Ratings</th></tr></thead>
       <tbody>${[...families].sort((a, b) => sum([...b[1].values()].flat(), lpFees) - sum([...a[1].values()].flat(), lpFees)).map(([name, products]) => {
         const all = [...products.values()].flat(), many = products.size > 1, shown = open.has(name);
-        return `<tr class="parent"><td>${many ? `<button type="button" class="expand" data-family="${esc(name)}" aria-expanded="${shown}">${shown ? "−" : "+"}<span class="sr">${shown ? "Hide" : "Show"} ${esc(name)}'s products</span></button>` : `<span class="expand"></span>`}<strong>${esc(name)}</strong>${many ? "" : ` <span class="muted">${esc(PROTOCOLS[[...products.keys()][0]]?.model ?? "")}</span>`}</td>${cells(all)}</tr>` +
-          (many && shown ? [...products].sort((a, b) => sum(b[1], lpFees) - sum(a[1], lpFees)).map(([v, rows]) => `<tr class="child"><td><span class="expand"></span>${esc(v)} <span class="muted">${esc(PROTOCOLS[v]?.model ?? "")}</span></td>${cells(rows)}</tr>`).join("") : "");
+        return `<tr class="parent"><td>${many ? `<button type="button" class="expand" data-family="${esc(name)}" aria-expanded="${shown}">${shown ? "−" : "+"}<span class="sr">${shown ? "Hide" : "Show"} ${esc(name)}'s products</span></button>` : `<span class="expand"></span>`}<strong>${esc(name)}</strong></td>${cells(all)}</tr>` +
+          (many && shown ? [...products].sort((a, b) => sum(b[1], lpFees) - sum(a[1], lpFees)).map(([v, rows]) => `<tr class="child"><td><span class="expand"></span>${esc(v)}</td>${cells(rows)}</tr>`).join("") : "");
       }).join("")}</tbody>`;
   };
   table.onclick = (e) => { const b = (e.target as Element).closest<HTMLElement>("[data-family]"); if (b) { const f = b.dataset.family ?? ""; if (!open.delete(f)) open.add(f); draw(); } };

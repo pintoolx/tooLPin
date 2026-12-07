@@ -17,20 +17,22 @@ Built for the Superteam Earn track "Long Tail: Trading & Financial Markets with 
 
 ## What it does
 
-**Front page.** One live example of the gap between fee APR and what LPs keep (the pool paying the
-most fees whose fees still fell short of its arbitrage loss), then a way in for each visitor: check
-my positions, find a pool for a token (pairs with SOL, BTC, ETH or a dollar token first, then the
-best rated), market today, or let the analyst plan a position from a preset goal.
+**Market today (the home page).** Every listed Solana pool holding at least $100K (about 700),
+read for an LP. Five figures: fees paid to LPs, the venue that paid the most, the median fee yield,
+how much volume sits in venues that take no public liquidity, and whether the US stock market is
+open. Nine cards: most fees paid to LPs, highest fee yield, best paid for the risk, dollar pairs,
+new this week, tokenized stocks furthest from their reference, LP fees by venue, rating moves and
+live incentives. The fee figures and cards switch between the last hour, 6 hours and 24 hours.
+"Paid for the risk" is fees earned per $1 lost to arbitrage over 90 days, worked out for every pool
+on the page by a background run. Each card's title opens All pools in the same order. Each day the
+server keeps a snapshot of every listed pool's grade and figures (`cache/snapshots/`, one small file
+a day); the rating-moves card lists the pools whose grade changed since the last one, and the
+wallet page notes a move for each position's pool. The header, with a pool search, stays at the top
+of the screen on every page.
 
-**Market today.** Every listed Solana pool holding at least $100K (about 680), read for an LP: fees paid to LPs in the last day, where
-they were paid, how much volume sits in venues that take no public liquidity, and four rankings
-(most fees to LPs, best paid for the risk, dollar pairs, tokenized stocks furthest from their
-reference). "Paid for the risk" is fees earned per $1 lost to arbitrage over 90 days, worked out
-for every pool on the page by a background run. The table sorts on any column, switches between
-1h, 6h and 24h windows, filters by category, and keeps a watchlist in the browser. Each day the server
-keeps a snapshot of every overview pool's grade and figures (`cache/snapshots/`, one small file a day);
-Market today lists the pools whose grade moved since the last one, and the wallet page notes a move
-for each position's pool.
+**How the numbers are checked.** The site's method page opens with a live example of the gap
+between fee APR and what LPs keep: the pool paying the most fees whose fees still fell short of its
+arbitrage loss. The validation results and the known limits follow.
 
 **Talk.** A thread at the foot of every pool's page, and every pool's posts in one feed (Talk, in the
 header). Posting needs a wallet that signs a short message once: no transaction, no fee. The server
@@ -58,7 +60,7 @@ time. The pool page shows a running campaign above "Open a position", pool lists
 My positions lists what each campaign has paid the wallet with a Claim button; every campaign, with
 each LP's stake, every measurement round and the accounts to check on Solana, is under Incentives.
 
-**Rating.** Every pool on the overview and every tokenized stock pool is rated in the background
+**Rating.** Every listed pool holding at least $100K and every tokenized stock pool is rated in the background
 and again each day. Any other pool is rated when its page is opened, and the grade is kept. A pool
 gets four grades from S (best) to F, and one overall. Each grade is worth points (S 5 down to F 0),
 and the total out of 20 sets the overall grade: S from 17, A 14, B 11, C 8, D 5. The overall grade
@@ -176,10 +178,14 @@ exchange data. A table of how each venue pays its LPs (share of the fee, variabl
 fees compound in the pool or wait to be claimed, who earns rewards, what opening a position
 costs). And the same pair side by side on every venue that lists it.
 
-**Pool screener.** Pools across all Solana DEXes, filtered by venue, TVL and volume, or searched by
-token, pair or address. Each row shows what CoinGecko does not carry: the LP model of the pool
-(concentrated with ticks, concentrated with bins, full range, or not open to LPs at all), its fee
-tier and the share of fees that reaches LPs, read from the pool's account on Solana.
+**All pools.** By default, the listed pools holding at least $100K, with rating, fee tier, TVL,
+volume, LP fees, fee yield, fees per $1 lost and 24h price. Every column sorts, the window switches
+between 1h, 6h and 24h, categories filter the list (SOL, BTC and ETH pairs, dollar pairs, stocks,
+new this week), and a watchlist is kept in the browser. A search covers every Solana pool CoinGecko
+tracks, and its results sort the same way. With unlisted tokens or a TVL floor under $100K, the list
+comes from CoinGecko page by page, and CoinGecko sorts it by TVL, volume or 24h price only. Fee tier
+and the share of fees that reaches LPs are read from each pool's account on Solana, because
+CoinGecko does not carry them.
 
 **Pool page.** Price and volume, buy and sell flow, how concentrated recent flow is among a few
 signers, token health (holders, top-10 share, mint and freeze authority), and pool depth from
@@ -247,7 +253,7 @@ npm run check:incentives  # runs a whole incentive campaign on Kamino's deployed
 ```
 
 Keys stay on the server. The browser only ever talks to this server's `/api/*` routes.
-The first visit to the overview starts the background run behind the ratings: up to about 100
+The first visit to Market today starts the background run behind the ratings: up to about 100
 pages per pool the first time (some 60,000 calls for about 800 pools, three pools at a time, paced
 at roughly 400 calls a minute, so a few hours), then a few calls per pool each day because past
 windows are cached. Ratings are saved in `cache/ratings.json`, so a restart shows the last ones
@@ -273,7 +279,7 @@ CoinGecko is the data source for everything market-related. The app uses these P
 
 | Endpoint | Used for |
 | --- | --- |
-| `/onchain/pools/megafilter` | The overview's listed pools holding at least $100K, and the screener: pools on every Solana DEX, filtered and sorted server-side |
+| `/onchain/pools/megafilter` | The listed pools holding at least $100K behind Market today and All pools, and All pools below that: pools on every Solana DEX, filtered and sorted server-side |
 | `/onchain/search/pools` | Search by token, pair or pool address |
 | `/onchain/networks/solana/pools/{address}` | Pool page: price, TVL, volume by window, buy and sell volume, reserve composition |
 | `/onchain/networks/solana/pools/{address}/info?include=pool` | Token health: holders, top-10 share, mint and freeze authority, GeckoTerminal score; and the pool's GeckoTerminal votes (as shares) and suspicious reports |

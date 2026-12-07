@@ -41,7 +41,7 @@ function draw(id: string, type: string, datasets: object[], { y1 = false, yFmt, 
   const short = span < 3 * 86400;
   const tick = (v: number) => new Date(v * 1000).toLocaleString("en-US", short ? { month: "short", day: "numeric", hour: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
   const scales: Record<string, object> = {
-    x: { type: "linear", grid: { color: LINE }, ticks: { maxTicksLimit: 8, callback: tick } },
+    x: { type: "linear", bounds: "data", grid: { color: LINE }, ticks: { maxTicksLimit: 8, callback: tick } },
     y: { grid: { color: LINE }, grace, ticks: { callback: yFmt } },
   };
   if (y1) scales.y1 = { position: "right", grid: { display: false }, ticks: { callback: (v: number) => usd(v) }, beginAtZero: true };
@@ -78,7 +78,7 @@ export async function renderPool(address: string) {
   app.innerHTML = `<p class="muted" role="status">Loading pool…</p>`;
   let p: PoolDetail;
   try { p = await api<PoolDetail>(`/api/pool/${address}`); }
-  catch (e) { app.innerHTML = `<p><a href="#/market">Back to market today</a></p><div class="notice">Could not load this pool: ${esc(message(e))}</div>`; return; }
+  catch (e) { app.innerHTML = `<p><a href="#/">Back to market today</a></p><div class="notice">Could not load this pool: ${esc(message(e))}</div>`; return; }
   if (!location.hash.startsWith(`#/pool/${address}`)) return;
   const c = p.chain, closed = c.kind === "closed", full = c.kind === "full" || c.kind === "unknown";
   const liq = p.liquidity;
@@ -107,12 +107,14 @@ export async function renderPool(address: string) {
   document.title = `${p.name} on ${venueName} · tooLPin`;
   const ranges = full ? [["full", "Full range"]] : [["0.02", "2% each side"], ["0.05", "5% each side"], ["0.1", "10% each side"], ["0.2", "20% each side"], ["0.5", "50% each side"], ["full", "Full range"], ["custom", "Custom prices"]];
 
+  // Half-width panels pair up; when their count is odd the last one, Hedging, takes the whole row.
+  const halves = 3 + (p.community ? 1 : 0) + p.tokens.length;
   app.innerHTML = `
-    <p>${from ? `<a href="${esc(nav.from)}">Back to ${from[1]}</a>` : `<a href="${p.stock ? "#/stocks" : "#/market"}">Back to ${p.stock ? "tokenized stocks" : "market today"}</a>`}</p>
+    <p>${from ? `<a href="${esc(nav.from)}">Back to ${from[1]}</a>` : `<a href="${p.stock ? "#/stocks" : "#/"}">Back to ${p.stock ? "tokenized stocks" : "market today"}</a>`}</p>
     <section class="page-head">
       <div class="pool-title"><h1>${esc(p.name)}</h1><span class="chip accent">${esc(c.venue ?? p.dex.name)}</span><span class="chip">${MODEL[c.kind]}</span>${p.stock ? `<span class="chip accent">${esc(p.stock.type)}: ${esc(p.stock.symbol)}</span>` : ""} ${flags({ flags: p.flags })}</div>
       <span class="mono">${esc(p.address)}</span>
-      <div class="actions">${venueLink}<a href="https://solscan.io/account/${esc(p.address)}" target="_blank" rel="noopener">See the account on Solscan</a><button type="button" class="watch" id="pool-watch"></button></div>
+      <div class="actions">${venueLink}<a class="secondary" href="https://solscan.io/account/${esc(p.address)}" target="_blank" rel="noopener">See the account on Solscan</a><button type="button" class="secondary" id="pool-watch"></button></div>
       ${p.flags.map((f) => (f.id === "history" ? `<p class="muted">${esc(f.text)}</p>` : `<div class="notice">${esc(f.text)}</div>`)).join("")}
       ${c.note ? `<div class="notice ${closed ? "" : "info"}">${esc(c.note)}</div>` : ""}
     </section>
@@ -146,6 +148,8 @@ export async function renderPool(address: string) {
         <dl class="kv">${p.community.positive + p.community.negative > 0 ? `<dt>Votes</dt><dd>${p.community.positive.toFixed(0)}% positive, ${p.community.negative.toFixed(0)}% negative</dd>` : ""}<dt>Reported as suspicious</dt><dd>${p.community.reports.toLocaleString("en-US")} times</dd></dl>
         <p class="muted">GeckoTerminal reports votes as percentages, so a single vote can show 100%. <a href="https://www.geckoterminal.com/solana/pools/${esc(p.address)}" target="_blank" rel="noopener">Vote or report on GeckoTerminal</a>.</p></article>` : ""}
       ${p.tokens.map(health).join("")}
+      <article class="panel${halves % 2 ? " wide" : ""}"><span class="eyebrow">Hedging</span><h2>Perpetuals on ${esc(p.base.symbol)}</h2><div id="hedge"><p class="muted">Loading…</p></div></article>
+      <article class="panel wide"><span class="eyebrow">Other venues</span><h2>The same pair elsewhere</h2><div id="peers"><p class="muted">Loading…</p></div></article>
       ${v ? `<article class="panel wide"><span class="eyebrow">Cross-check</span><h2>Our inputs against ${esc(v.source.replace(" API", ""))}'s figures</h2>
         <div class="table-wrap"><table><thead><tr><th>Last 24 hours</th><th class="num">CoinGecko + our fee model</th><th class="num">${esc(v.source)}</th><th class="num">Ours / theirs</th></tr></thead><tbody>
           <tr><td>Volume</td><td class="num">${usd(p.volumeUsd.h24)}</td><td class="num">${usd(v.volume24h)}</td><td class="num">${ok(volRatio) ? volRatio.toFixed(2) + "x" : "n/a"}</td></tr>
@@ -154,8 +158,6 @@ export async function renderPool(address: string) {
         </tbody></table></div>
         <p class="muted">Our column is CoinGecko's volume times the fee tier and LP share read on chain. ${feeKWhy ? esc(feeKWhy) + ` The backtest and forecast below start with a fee multiplier of ${feeK}.` : ![volRatio, feeRatio].some((r) => ok(r) && Math.abs(r - 1) > 0.1) ? "They agree, so no fee correction is applied below." : /^Raydium/.test(v.source) ? "Raydium's API reports less volume than CoinGecko. We checked which is right against the chain itself: on 2026-12-05 CoinGecko's trades reproduced the fee-growth counters of two Raydium pools to within 1%, so CoinGecko's figure is kept and no correction is applied." : "The figures differ and no correction is applied below: read fee results as uncertain by that ratio."}${v.range ? ` Meteora reports this pool's liquidity is confined to prices ${sig(v.range.min, 4)} to ${sig(v.range.max, 4)}; it is modelled here as full range.` : ""}</p></article>` : ""}
       ${p.stock ? `<article class="panel wide" id="stock-panel"><span class="eyebrow">Tokenized ${esc(p.stock.type)}</span><h2>${esc(p.stock.symbol)} against its reference price</h2><p class="muted" id="stock-note">Loading reference and sessions…</p><section class="summary" id="stock-stats"></section><div class="table-wrap"><table id="session-table"></table></div><p class="muted" id="gap-note"></p></article>` : ""}
-      <article class="panel"><span class="eyebrow">Other venues</span><h2>The same pair elsewhere</h2><div id="peers"><p class="muted">Loading…</p></div></article>
-      <article class="panel"><span class="eyebrow">Hedging</span><h2>Perpetuals on ${esc(p.base.symbol)}</h2><div id="hedge"><p class="muted">Loading…</p></div></article>
     </section>
     ${closed ? "" : `
     <section class="panel" id="backtest"><span class="eyebrow">Backtest</span><h2>Position against holding</h2>
@@ -540,7 +542,7 @@ export async function renderPool(address: string) {
     if (body && location.hash.startsWith(`#/pool/${address}`)) body.innerHTML = r.rating ? ratingPanel(r.rating) : `<p class="muted">Not rated: ${esc(r.why ?? "no estimate")}.</p>`;
     if (!ok(r.feesPerLoss)) return lvrStat("n/a", r.why ?? "no estimate");
     const paid = r.feesPerLoss >= 1;
-    lvrStat("$" + r.feesPerLoss.toFixed(2), `last ${r.days} days, ${r.samples >= 3 ? "liquidity at the price" : "today's liquidity held throughout"}. ${paid ? "Above" : "Below"} $1: LPs were ${paid ? "" : "not "}paid for the risk`, paid ? "positive" : "negative");
+    lvrStat("$" + r.feesPerLoss.toFixed(2), `last ${r.days} days, ${r.samples >= 3 ? "liquidity at the price" : "today's liquidity held throughout"}. ${paid ? "Above $1, fees beat" : "Below $1, fees did not cover"} the arbitrage loss`, paid ? "positive" : "negative");
   }).catch((e) => { lvrStat("n/a", "could not be worked out"); const body = document.getElementById("rating-body"); if (body) body.innerHTML = `<p class="muted">Could not work out the rating: ${esc(message(e))}</p>`; });
 
   let fcRun = 0;

@@ -1,8 +1,8 @@
-// Router, the pool screener and the tokenized-stock view.
+// Router and the tokenized-stock view.
 import { renderAnalyst } from "./analyst.js";
 import { renderProtocols } from "./protocols.js";
 import { renderHome } from "./home.js";
-import { renderStart } from "./start.js";
+import { renderPools } from "./pools.js";
 import { renderMethod } from "./method.js";
 import { renderPool } from "./pool.js";
 import { renderTalk } from "./talk.js";
@@ -36,63 +36,6 @@ function openRows(root: HTMLElement) {
     tr.addEventListener("click", (e) => { if (!(e.target as Element).closest("a")) go(); });
     tr.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
   });
-}
-
-const VENUES: [string, string][] = [["", "All venues"], ["orca", "Orca"], ["raydium-clmm", "Raydium CLMM"], ["raydium", "Raydium AMM / CPMM"], ["meteora", "Meteora DLMM"], ["meteora-damm-v2", "Meteora DAMM v2"], ["pumpswap", "PumpSwap"], ["byreal", "Byreal"], ["pancakeswap-v3-solana", "PancakeSwap v3"]];
-const state = { q: "", dexes: "", minTvl: "100000", minVol: "0", sort: "h24_volume_usd_desc", listed: true, page: 1 };
-
-async function renderPools() {
-  // A link can carry a search, e.g. #/pools?q=SOL (the front page's "more" link).
-  const asked = new URLSearchParams(location.hash.split("?")[1] ?? "").get("q");
-  if (asked !== null) Object.assign(state, { q: asked, page: 1 });
-  const opt = (list: [string, string][], cur: string) => list.map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`).join("");
-  app.innerHTML = `
-    <section class="page-head">
-      <span class="eyebrow">All pools</span>
-      <h1>All Solana pools <span>CoinGecko tracks.</span></h1>
-      <p>Filter pools across every Solana DEX on CoinGecko, then open one for its data, a range backtest and a forecast. tooLPin never holds an LP's keys or funds; you sign every transaction in your own wallet.</p>
-    </section>
-    <section class="panel">
-      <div class="panel-head"><h2>Pools</h2><span class="muted">Market data by CoinGecko, refreshed every minute</span></div>
-      <form class="filters" id="filters">
-        <label class="field"><span class="eyebrow">Search</span><input name="q" type="search" value="${esc(state.q)}" placeholder="Token, pair or pool address" autocomplete="off"></label>
-        <label class="field"><span class="eyebrow">Venue</span><select name="dexes">${opt(VENUES, state.dexes)}</select></label>
-        <label class="field"><span class="eyebrow">Minimum TVL</span><select name="minTvl">${opt([["0", "Any"], ["10000", "$10K"], ["100000", "$100K"], ["1000000", "$1M"]], state.minTvl)}</select></label>
-        <label class="field"><span class="eyebrow">Minimum 24h volume</span><select name="minVol">${opt([["0", "Any"], ["100000", "$100K"], ["1000000", "$1M"], ["10000000", "$10M"]], state.minVol)}</select></label>
-        <label class="field"><span class="eyebrow">Sort by</span><select name="sort">${opt([["h24_volume_usd_desc", "24h volume"], ["reserve_in_usd_desc", "TVL"], ["h24_tx_count_desc", "24h transactions"], ["h6_trending", "Trending, 6h"], ["pool_created_at_desc", "Newest"]], state.sort)}</select></label>
-        <label class="field check"><input name="listed" type="checkbox"${state.listed ? " checked" : ""}> Tokens listed on CoinGecko only</label>
-      </form>
-      <p class="muted" id="pools-status" role="status">Loading pools…</p>
-      <div class="table-wrap"><table class="rows" id="pools-table" aria-label="Pools"></table></div>
-      <div class="pager"><button class="secondary" id="prev" type="button">Previous</button><span class="muted" id="page"></span><button class="secondary" id="next" type="button">Next</button></div>
-      <p class="muted">${APR_NOTE} Unlisted tokens are hidden by default because spoofed symbols and dead pools report inflated TVL. Rating: listed pools holding at least $100K and tokenized stock pools are rated in the background; any other pool is rated when its page is opened, and the grade then shows here.</p>
-    </section>`;
-  const form = $<HTMLFormElement>("filters"), table = $("pools-table"), status = $("pools-status");
-  let timer: ReturnType<typeof setTimeout> | undefined, seq = 0;
-  async function load() {
-    const mine = ++seq;
-    status.textContent = "Loading pools…";
-    const p = new URLSearchParams({ ...state, page: String(state.page), listed: state.listed ? "1" : "0" });
-    try {
-      const { pools, risk } = await api<{ pools: Pool[]; risk: Record<string, PoolRisk> }>(`/api/pools?${p}`);
-      if (mine !== seq) return; // a newer request is on its way
-      table.innerHTML = POOL_HEAD("24h price") + `<tbody>${pools.map((x) => poolRow(x, risk[x.address], "Not rated yet: open the pool and it is rated on the spot")).join("")}</tbody>`;
-      openRows(table);
-      status.textContent = pools.length ? (state.q ? `${pools.length} search results. Filters other than search are ignored while searching.` : "") : "No pools match these filters.";
-      $("page").textContent = state.q ? "" : `Page ${state.page}`;
-      $<HTMLButtonElement>("next").disabled = !!state.q || pools.length < 20;
-      $<HTMLButtonElement>("prev").disabled = !!state.q || state.page <= 1;
-    } catch (e) { if (mine === seq) status.textContent = `Could not load pools: ${message(e)}`; }
-  }
-  form.addEventListener("input", () => {
-    const f = new FormData(form), text = (name: string) => String(f.get(name) ?? "");
-    Object.assign(state, { q: text("q").trim(), dexes: text("dexes"), minTvl: text("minTvl"), minVol: text("minVol"), sort: text("sort"), listed: f.has("listed"), page: 1 });
-    clearTimeout(timer); timer = setTimeout(load, 300);
-  });
-  form.addEventListener("submit", (e) => e.preventDefault());
-  $("prev").onclick = () => { state.page--; load(); };
-  $("next").onclick = () => { state.page++; load(); };
-  load();
 }
 
 async function renderStocks() {
@@ -140,7 +83,7 @@ async function renderStocks() {
 }
 
 const HOME_TITLE = document.title;
-const TITLES: Record<string, string> = { market: "Market today", pools: "All pools", stocks: "Tokenized stocks", protocols: "Protocols", analyst: "Analyst", talk: "Talk", incentives: "Incentives", incentive: "Incentive", wallet: "My positions", method: "How the numbers are checked", pool: "Pool" };
+const TITLES: Record<string, string> = { pools: "All pools", stocks: "Tokenized stocks", protocols: "Protocols", analyst: "Analyst", talk: "Talk", incentives: "Incentives", incentive: "Incentive", wallet: "My positions", method: "How the numbers are checked", pool: "Pool" };
 
 // Back and forward return to where the visitor had scrolled; a new page starts at the top. A history entry this page
 // has shown before carries a key in history.state, which is how a return is told from a first visit.
@@ -158,7 +101,8 @@ function settle(y: number) {
 }
 
 function route() {
-  const [, view, arg] = location.hash.split("?")[0].split("/"); // a pool link may carry backtest settings after "?"
+  const [, path, arg] = location.hash.split("?")[0].split("/"); // a pool link may carry backtest settings after "?"
+  const view = path || "market"; // the home page is Market today, at #/ and at its old address #/market
   document.querySelectorAll(".tabs a").forEach((a) => a.toggleAttribute("aria-current", false));
   const tab = document.querySelector(`.tabs a[data-view="${view}"]`);
   if (tab) { tab.setAttribute("aria-current", "page"); tab.scrollIntoView({ block: "nearest", inline: "nearest" }); } // the tabs scroll sideways on a phone
@@ -180,10 +124,17 @@ function route() {
   else if (view === "incentives") renderIncentives();
   else if (view === "incentive" && arg) renderIncentive(arg);
   else if (view === "protocols") renderProtocols();
-  else if (view === "market") renderHome();
   else if (view === "method") renderMethod();
-  else renderStart();
+  else renderHome();
 }
 window.addEventListener("hashchange", route);
 route();
 paintButton();
+// Sticky table headers and in-page jumps sit below the sticky site header, whatever its height.
+new ResizeObserver(([e]) => document.documentElement.style.setProperty("--head-h", `${e.target.getBoundingClientRect().height}px`)).observe(document.querySelector(".header")!);
+// The header's search opens All pools with the results.
+$<HTMLFormElement>("search").onsubmit = (e) => {
+  e.preventDefault();
+  const input = (e.target as HTMLFormElement).elements.namedItem("q") as HTMLInputElement, q = input.value.trim();
+  if (q) { location.hash = `#/pools?q=${encodeURIComponent(q)}`; input.value = ""; input.blur(); }
+};

@@ -16,7 +16,7 @@
       <img src="assets/toolpinMark.svg" alt="" width="48" height="40"><span class="wordmark">tooLPin</span>
     </a>
     <nav class="segmented tabs" aria-label="Views">
-      <a href="#/market" data-view="market">Market today</a>
+      <a href="#/" data-view="market">Market today</a>
       <a href="#/pools" data-view="pools">All pools</a>
       <a href="#/stocks" data-view="stocks">Tokenized stocks</a>
       <a href="#/protocols" data-view="protocols">Protocols</a>
@@ -24,11 +24,12 @@
       <a href="#/talk" data-view="talk">Talk</a>
       <a href="#/incentives" data-view="incentives">Incentives</a>
     </nav>
+    <form class="search" id="search" role="search"><input name="q" type="search" placeholder="Search pools" aria-label="Search pools by token, pair or address" autocomplete="off" spellcheck="false"></form>
     <a id="wallet-button" class="secondary" href="#/wallet">Connect wallet</a>
   </header>
   <main id="app"><p class="muted">Loading…</p></main>
   <footer class="footer">
-    <p class="copyright">Not financial advice. Backtests and forecasts are estimates and guarantee nothing.</p>
+    <p class="copyright">Not financial advice. Backtests and forecasts are estimates and guarantee nothing. tooLPin never holds your keys or funds: you sign every transaction in your own wallet.</p>
     <div class="links">
       <a href="#/method">How the numbers are checked</a>
       <a href="https://www.coingecko.com/en/api" target="_blank" rel="noopener">Data by CoinGecko API</a>
