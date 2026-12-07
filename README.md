@@ -462,6 +462,7 @@ lib/wallet.ts       A wallet's LP positions, read from position accounts and LP 
 lib/move.ts         Builds and simulates the transaction that moves an Orca position; signs nothing
 lib/venue.ts        Venue APIs, used only to cross-check
 lib/talk.ts         Pool threads: wallet sign-in, the position stamp, moderation, the append-only file
+lib/shares.ts       Each owner's share of a pool's liquidity at the price, checked against the pool's own total
 lib/data.ts         What the UI asks for, assembled from the three above
 lib/engine.ts       LP maths: positions, backtest, forecast, implied liquidity
 lib/types.ts        Shapes shared by the server and the browser
