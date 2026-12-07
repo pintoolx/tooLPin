@@ -108,7 +108,7 @@ async function renderStocks() {
     <div class="view" id="stock-list"></div>
     <section class="panel">
       <h2>How to read this</h2>
-      <p class="muted">Premium is the token's price in the Solana pool against the reference. The reference is the index price of the deepest perpetual CoinGecko lists for the asset, and CoinGecko's aggregate tokenized price when there is no perpetual. Neither is the exchange's official close. Outside US market hours the reference itself can drift, so a weekend premium shows how far the pool has moved since the close. Funding is the perpetual's current rate, which is the cost or income of hedging the stock with a short. ${APR_NOTE}</p>
+      <p class="muted">Premium is the token's price in the Solana pool against the reference. The reference is the index price of the deepest perpetual CoinGecko lists for the asset, and CoinGecko's aggregate tokenized price when there is no perpetual. Neither is the exchange's official close. Where a token trades at more than twice or under half the reference, it does not stand for one share at that price (a split the token did not follow, or a different unit), and no premium is shown. Outside US market hours the reference itself can drift, so a weekend premium shows how far the pool has moved since the close. Funding is the perpetual's current rate, which is the cost or income of hedging the stock with a short. ${APR_NOTE}</p>
     </section>`;
   const status = $("stocks-status");
   try {

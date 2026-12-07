@@ -618,7 +618,10 @@ export async function stocks(): Promise<{ assets: StockAsset[]; risk: Record<str
       return (json.data ?? []).map((d: any) => {
         const p = mapPool(d, included);
         const tokenUsd = p.base.mint === tk.mint ? p.baseUsd : p.quoteUsd;
-        return { ...p, stockToken: tk.symbol, issuer: tk.issuer, tokenUsd, premium: reference && reference > 0 && tokenUsd > 0 ? tokenUsd / reference - 1 : null };
+        // A token priced at more than twice or under half the reference does not stand for one share at that price
+        // (a split the token did not follow, or a different unit): a premium read from it would be meaningless.
+        const ratio = reference && reference > 0 && tokenUsd > 0 ? tokenUsd / reference : null;
+        return { ...p, stockToken: tk.symbol, issuer: tk.issuer, tokenUsd, premium: ratio && ratio > 0.5 && ratio < 2 ? ratio - 1 : null };
       }) as (PoolMarket & Omit<StockPool, keyof Pool>)[];
     }))).flat().filter((p) => p.tvlUsd >= 10000 && !seen.has(p.address) && seen.add(p.address))
       .sort((x, y) => y.volumeUsd.h24 - x.volumeUsd.h24).slice(0, 8);
