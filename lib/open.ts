@@ -20,6 +20,7 @@ const ORCA_NFT_AUTH = "3axbTs2z5GBy6usVbNVoqEgZMng3vZvMnAoX29BFfwhr", RENT = "Sy
 const RAYDIUM_CLMM = "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK", BYREAL = "REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2", PANCAKE = "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq";
 const DLMM = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo", DLMM_EVENTS = "D1ZN9Wj1fRSUQfCjhvnu1hqDMT7hzjzBBpi12nVniYD6";
 const CPMM = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C", AMM_V4 = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8", PUMPSWAP = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
+const DAMM_V1 = "Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB", METEORA_VAULT = "24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi";
 const DAMM = "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG", DAMM_AUTHORITY = "HLnpSz9h2S4hiLQ43rnSD9XkcUThA7B8hQMKmDaiTLcC", DAMM_EVENTS = "3rmHSu74h1ZcmAisVcWerTCiRDQbUrBKmcwptYGjHfet";
 const BUDGET = "ComputeBudget111111111111111111111111111111";
 /** SetComputeUnitLimit. */
@@ -179,9 +180,10 @@ const FULL = SLIP / 2;
 
 /**
  * Pools whose liquidity is a share of two reserves over every price, bought with an LP token: Raydium CPMM, Raydium
- * AMM v4 and PumpSwap. The swap is first sized as for any full-range pool; the cluster says what it pays and where it
- * leaves the reserves, and one step corrects the swap so what is held matches the ratio the deposit takes. The deposit
- * is then the largest share of the reserves both tokens cover, less FULL for the price moving before it lands.
+ * AMM v4, PumpSwap and Meteora DAMM v1. The swap is first sized as for any full-range pool; the cluster says what it
+ * pays and where it leaves the reserves, and one step corrects the swap so what is held matches the ratio the deposit
+ * takes. The deposit is then the largest share of the reserves both tokens cover, less FULL for the price moving
+ * before it lands.
  */
 async function share(q: Ask, o: {
   /** A first guess; the correction does not depend on it. */
@@ -194,19 +196,28 @@ async function share(q: Ask, o: {
   /** The deposit of `fit` times the deposit reserves, from at most `has` of each token. */
   deposit(fit: number, has: [bigint, bigint], acc: (Buffer | null)[]): Ix;
   lpMint: string; lpProgram: string;
+  /** A stable curve, whose price is not the ratio of its reserves. */
+  stable?: boolean;
 }): Promise<Built> {
   const [lp, ...now] = await fresh([ata(q.owner, o.lpMint, o.lpProgram), ...o.read]), before = amount(lp?.data);
-  const [ra, rb] = o.reserves(now.map((x) => x?.data ?? null)).swap, s0 = Math.sqrt(rb / ra), payA = q.a > 0, paid = payA ? q.a : q.b;
+  const [ra, rb] = o.reserves(now.map((x) => x?.data ?? null)).swap, payA = q.a > 0, paid = payA ? q.a : q.b, out = payA ? q.ownerB : q.ownerA;
+  const probe = async (n: bigint) => { const p = await q.probe(o.swap(n, 1n), out, o.read); return { got: p.amount, acc: p.accounts, r: o.reserves(p.accounts).deposit }; };
+  let s0 = Math.sqrt(rb / ra);
+  if (o.stable) {
+    // A stable curve's price is what a two-hundredth of the amount pays, before the fee.
+    const n = Math.max(1, Math.floor(paid / 200)), m = (await probe(BigInt(n))).got / n / (1 - o.fee);
+    s0 = Math.sqrt(payA ? m : 1 / m);
+  }
   let sell = mix(s0, Math.sqrt(ra * rb), o.fee, q.a, q.b, 0, Infinity).swap?.amount ?? 0n;
   if (!(sell > 0n)) throw new HttpError(400, "That amount is too small to split between the pool's two tokens.");
-  const out = payA ? q.ownerB : q.ownerA;
-  const probe = async (n: bigint) => { const p = await q.probe(o.swap(n, 1n), out, o.read); return { got: p.amount, acc: p.accounts, r: o.reserves(p.accounts).deposit }; };
   let p = await probe(sell);
   const held = (n: bigint, got: number): [number, number] => (payA ? [paid - Number(n), got] : [got, paid - Number(n)]);
-  {
-    // Newton's step on "what is held, in the deposit's ratio": selling d more moves d (less the fee) across.
-    const r = p.r[1] / p.r[0], [hA, hB] = held(sell, p.got), d = payA ? (hA * r - hB) / (r * (2 - o.fee)) : (hB - hA * r) / (2 - o.fee);
-    if (Math.abs(d) > paid * 0.0005 && Number(sell) + d > 0 && Number(sell) + d < paid) p = await probe((sell = BigInt(Math.floor(Number(sell) + d))));
+  // Newton's steps on "what is held, in the deposit's ratio": selling d more moves d across at the price the swap paid.
+  // One does on a constant-product pool; a stable pool far from balance takes a second.
+  for (let i = 0; i < 2; i++) {
+    const r = p.r[1] / p.r[0], m = p.got / Number(sell), [hA, hB] = held(sell, p.got), d = payA ? (hA * r - hB) / (m + r) : (hB - hA * r) / (1 + r * m);
+    if (!(Math.abs(d) > paid * 0.0005 && Number(sell) + d > 0 && Number(sell) + d < paid)) break;
+    p = await probe((sell = BigInt(Math.floor(Number(sell) + d))));
   }
   const [hA, hB] = held(sell, p.got), fit = Math.min(hA / p.r[0], hB / p.r[1]) * (1 - FULL);
   const lpAccount = ata(q.owner, o.lpMint, o.lpProgram), minOut = (BigInt(p.got) * BigInt(Math.round((1 - SLIP) * 1e6))) / 1_000_000n;
@@ -220,7 +231,8 @@ async function share(q: Ask, o: {
     verify([l, ...acc]) {
       if (!(amount(l) > before)) throw new HttpError(502, "The simulation did not credit the wallet with the pool's LP token, so nothing was prepared.");
       const [a, b] = o.reserves(acc).swap;
-      return { s1: Math.sqrt(b / a) };
+      // ponytail: a stable pool's price barely moves for one opening, so the price before stands for after.
+      return { s1: o.stable ? s0 : Math.sqrt(b / a) };
     },
   };
 }
@@ -437,6 +449,46 @@ async function damm(pool: string, w: Buffer): Promise<Venue> {
   };
 }
 
+/**
+ * Meteora DAMM v1, the older dynamic AMM: swap, then add_balance_liquidity for an exact LP amount. Its tokens sit in
+ * Meteora's lending vaults, so a reserve is the pool's vault LP over the vault's LP supply, of the vault's tokens not
+ * locked as recent profit. Accounts, offsets and rounding from MeteoraAg's dynamic-amm IDL and quote crate, checked by
+ * simulating all 19 listed pools on 2026-12-07; pools pegged to a staking token also name the account it is priced by.
+ */
+async function dammV1(pool: string, w: Buffer): Promise<Venue> {
+  const lpMint = key(w, 8), mintA = key(w, 40), mintB = key(w, 72), aVault = key(w, 104), bVault = key(w, 136), aLp = key(w, 168), bLp = key(w, 200);
+  const fee = Number(w.readBigUInt64LE(330)) / Number(w.readBigUInt64LE(338)), stable = w[874] === 1;
+  const depeg = stable ? ({ 1: "8szGkuLTAux9XMgZ2vtY39jVSowEcpBfFfD8hXSEqdGC", 2: "49Yi1TKkNyYjPAFdR9LBvoHcUjuPX4Df5T5yv39w2XTn", 3: key(w, 363) } as Record<number, string>)[w[916]] : undefined;
+  const tail: Ix["keys"] = depeg ? [[depeg, false, false]] : [];
+  return {
+    name: "Meteora DAMM v1", mintA, mintB, fee, signs: false,
+    async build(q) {
+      const [va, vb] = await fresh([aVault, bVault]);
+      if (!w[233] || !va?.data[8] || !vb?.data[8]) throw paused();
+      const aTok = key(va.data, 19), bTok = key(vb.data, 19), aVlp = key(va.data, 115), bVlp = key(vb.data, 115);
+      // ponytail: the vault's LP supply is the one it counts itself (version 1, all 20 vaults behind the listed pools).
+      const reserve = (v: Buffer | null, lp: Buffer | null) => {
+        if (!v) return 0;
+        const since = Date.now() / 1000 - Number(v.readBigUInt64LE(1211)), fade = since * Number(v.readBigUInt64LE(1219));
+        const locked = fade > 1e12 ? 0 : (Number(v.readBigUInt64LE(1203)) * (1e12 - fade)) / 1e12;
+        return (amount(lp) * (Number(v.readBigUInt64LE(11)) - locked)) / Number(v.readBigUInt64LE(1076));
+      };
+      const reserves = ([, a, b, la, lb]: (Buffer | null)[]) => { const r: [number, number] = [reserve(a, la), reserve(b, lb)]; return { swap: r, deposit: r }; };
+      return share(q, {
+        fee, read: [pool, aVault, bVault, aLp, bLp], reserves, lpMint, lpProgram: TOKEN, stable,
+        // The protocol's fee account is the one for the token sold.
+        swap: (n, min) => ({ program: DAMM_V1, keys: [[pool, false, true], [q.a > 0 ? q.ownerA : q.ownerB, false, true], [q.a > 0 ? q.ownerB : q.ownerA, false, true], [aVault, false, true], [bVault, false, true], [aTok, false, true], [bTok, false, true],
+          [aVlp, false, true], [bVlp, false, true], [aLp, false, true], [bLp, false, true], [key(w, q.a > 0 ? 234 : 266), false, true], [q.owner, true, false], [METEORA_VAULT, false, false], [TOKEN, false, false], ...tail],
+          data: Buffer.concat([disc("swap"), u64(n), u64(min)]) }),
+        deposit: (fit, [a, b], [p]) => ({ program: DAMM_V1, keys: [[pool, false, true], [lpMint, false, true], [ata(q.owner, lpMint, TOKEN), false, true], [aLp, false, true], [bLp, false, true], [aVault, false, true], [bVault, false, true],
+          [aVlp, false, true], [bVlp, false, true], [aTok, false, true], [bTok, false, true], [q.ownerA, false, true], [q.ownerB, false, true], [q.owner, true, false], [METEORA_VAULT, false, false], [TOKEN, false, false], ...tail],
+          // The LP supply the program divides by is the pool's own count, not the mint's.
+          data: Buffer.concat([disc("add_balance_liquidity"), u64(BigInt(Math.floor(fit * Number(p!.readBigUInt64LE(532))))), u64(a), u64(b)]) }),
+      });
+    },
+  };
+}
+
 /** Each venue by the program that owns its pools. */
 const VENUES: Record<string, (pool: string, data: Buffer) => Promise<Venue>> = {
   [ORCA]: async (pool, w) => {
@@ -485,6 +537,7 @@ const VENUES: Record<string, (pool: string, data: Buffer) => Promise<Venue>> = {
   [CPMM]: cpmm,
   [AMM_V4]: ammV4,
   [PUMPSWAP]: pumpSwap,
+  [DAMM_V1]: dammV1,
 };
 /** The venues a position can be opened on, for the page to say so before asking. */
 export const openable = (program: string) => program in VENUES;

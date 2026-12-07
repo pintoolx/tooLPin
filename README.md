@@ -75,11 +75,13 @@ a move, the server builds it, has the cluster simulate it, and shows what the si
 token transfers did before anything is signed: the range, the swap, what goes into the position,
 what is left loose in the wallet, the cost of the swap, and the rent. An opening whose simulation
 fails, loses more than 1.5% to the swap, or would leave more than a quarter of the amount out of
-the position, is not handed out. It is prepared on the nine venues that hold 622 of the 674 open
+the position, is not handed out. It is prepared on the ten venues that hold 641 of the 674 open
 pools the site lists: Orca Whirlpool, Raydium CLMM, Byreal CLMM and PancakeSwap v3 (a range around
 the price), Meteora DLMM (a range of at most 69 bins, so on pools with narrow bins it is narrower
 than asked, and the preview says so), Meteora DAMM v2 (the pool's own range), and Raydium CPMM,
-Raydium AMM v4 and PumpSwap (every price, for the pool's LP token). Raydium CLMM and PancakeSwap v3
+Raydium AMM v4, PumpSwap and Meteora DAMM v1 (every price, for the pool's LP token; on DAMM v1's
+stable pools the swap's price is measured by simulating a small swap first, since a stable curve's
+price is not the ratio of its reserves). Raydium CLMM and PancakeSwap v3
 size a position from one token, so it is sized to survive the price running against it before it
 lands, by as far as that pool's own one-minute moves over the last day reach in 20 seconds (1.3
 deviations, never under 0.02%), and the narrower the range the more stays in the wallet. The page
@@ -87,7 +89,7 @@ prepares the transaction again when the visitor presses sign, so 20 seconds is t
 confirmation, not the reading of the preview. Measured on 2026-12-07 on nine pools: dollar pairs
 (band 0.02%) left 2.1% at ±1%, 0.5% at ±5% and 0.2% at ±20%; SOL/USDC, RAY/SOL, a tokenized stock
 and a small token (band 0.11% to 0.13%) left 9% to 18% at ±1%, 2.4% to 3% at ±5% and under 1% at
-±20%. Byreal pools that charge a dynamic fee, Meteora's older pools, MetaDAO, Jupiter Lend,
+±20%. Byreal pools that charge a dynamic fee, MetaDAO, Jupiter Lend,
 Orca's legacy pools, FluxBeam, Saros DLMM, DeFiTuna and Meteora DLMM Pro link to the venue instead.
 An Orca, Raydium CLMM, Byreal, PancakeSwap or DAMM v2 position is made from a new mint, and that
 mint has to sign once to exist; a Meteora DLMM position sits at an address made from the wallet,
@@ -104,7 +106,10 @@ thin, high-fee pools); what stayed loose was 0.14% to 0.26% on Meteora and the L
 followed each pool's volatility; see above for after); rent and network fee
 came to 0.001 to 0.010 SOL, and 0.042 SOL on Meteora DLMM, whose position account is 8 KB. The
 other attempts in those runs were refused: mostly because the test wallet did not hold the token,
-otherwise for the reasons above. The browser's part was walked with a stand-in wallet, one venue
+otherwise for the reasons above. Meteora DAMM v1 was added the same day and checked the same way on
+all 19 of its listed pools, $100 and $1,000 each, paying SOL or USDC: 38 of 38 prepared, 845 to 943
+bytes, the swap cost 0.007% to 1.13%, 0.15% to 0.23% stayed loose, and the wallet is the only
+signer. The browser's part was walked with a stand-in wallet, one venue
 signed by the wallet alone and one with the page's key: the page's signature verifies. No opening
 has been signed and sent by us.
 

@@ -154,6 +154,15 @@ const PROGRAMS: Record<string, Program> = {
         : { feeRate: Number(d.readBigUInt64LE(8)) / 1e9, lpShare: 1 - d.readUInt8(48) / 100, note: "Base fee read from the pool account. A dynamic fee may apply on top." };
     },
   },
+  Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB: {
+    venue: "Meteora DAMM v1", kind: "full",
+    // The pool account's fee fields (offsets 330 to 354, MeteoraAg's dynamic-amm IDL, checked against simulated swaps of
+    // all 19 listed pools on 2026-12-07); the protocol's cut is a share of the trade fee, not an extra.
+    decode: (d) => ({
+      feeRate: Number(d.readBigUInt64LE(330)) / Number(d.readBigUInt64LE(338)), lpShare: 1 - Number(d.readBigUInt64LE(346)) / Number(d.readBigUInt64LE(354) || 1n),
+      note: "Fee read from the pool account. The pool's tokens sit in Meteora vaults that lend part of them out; that lending yield is not counted here.",
+    }),
+  },
   pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA: {
     venue: "PumpSwap", kind: "full",
     decode: () => ({ feeRate: 0.0025, lpShare: 0.8, unverified: true, note: "Assumed 0.25% with 0.20% to LPs. PumpSwap fee tiers vary; check the pool and edit if needed." }),
