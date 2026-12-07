@@ -512,3 +512,10 @@ h3.pair { margin: 24px 0 0; font-size: 16px; }
 /* A button that cannot act yet, such as a backtest before the price history has loaded. */
 button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; filter: none; }
 .actions a.secondary { text-decoration: none; }
+#open-out { max-width: 760px; }
+#open-out .kv { margin: 8px 0 12px; }
+/* On a phone a label and its figure stack, so neither is squeezed into a few letters a line. */
+@media (max-width: 560px) {
+  #open-out .kv, .move-out .kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  #open-out .kv dd, .move-out .kv dd { margin-bottom: 8px; text-align: left; }
+}

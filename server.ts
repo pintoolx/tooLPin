@@ -7,14 +7,16 @@ import { fileURLToPath } from "node:url";
 import { analyse, enabled, type AgentEvent, type Goal } from "./lib/agent.js";
 import { HttpError } from "./lib/cg.js";
 import * as data from "./lib/data.js";
+import { rpc } from "./lib/chain.js";
 import { prepareMove } from "./lib/move.js";
+import { actionGet, actionPost, shareImage, sharePage } from "./lib/share.js";
 
 // This file runs from dist/. Static assets come from web/, compiled browser modules from dist/web/.
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const WEB = resolve(ROOT, "web"), BUILT = resolve(ROOT, "dist", "web"), LIB = resolve(ROOT, "dist", "lib");
 // The pure modules the browser shares with the server and the tests: the maths, the rating scales, the protocol facts.
 const SHARED = new Set(["/lib/engine.js", "/lib/rating.js", "/lib/protocols.js"]);
-const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".woff2": "font/woff2", ".json": "application/json" };
+const TYPES: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon", ".woff2": "font/woff2", ".json": "application/json" };
 
 async function api(path: string, q: Record<string, string>) {
   if (path === "/api/top") return data.top();
@@ -86,15 +88,53 @@ async function analyst(req: IncomingMessage, res: ServerResponse, q: Record<stri
   finally { running--; res.end(); }
 }
 
+// What the Solana Actions specification asks of every action endpoint and of actions.json, so a client on any origin may call them.
+const ACTION_HEADERS = {
+  "access-control-allow-origin": "*", "access-control-allow-methods": "GET,POST,PUT,OPTIONS", "access-control-allow-headers": "Content-Type, Authorization, Content-Encoding, Accept-Encoding",
+  "access-control-expose-headers": "X-Action-Version, X-Blockchain-Ids", "x-action-version": "2.4", "x-blockchain-ids": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+};
+/** A small JSON request body. */
+async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
+  let text = "";
+  for await (const chunk of req) if ((text += chunk).length > 8192) throw new HttpError(413, "The request is too large.");
+  try { const v = JSON.parse(text || "{}"); return v && typeof v === "object" ? v : {}; } catch { throw new HttpError(400, "The request body is not JSON."); }
+}
+
 createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", "http://localhost");
+  const action = url.pathname.match(/^\/api\/actions\/open\/([^/]+)$/), open = action || url.pathname === "/actions.json";
   const send = (status: number, type: string, body: string | Buffer, cache = "no-store") => {
-    const zip = body.length > 1024 && !type.startsWith("font/") && /\bgzip\b/.test(String(req.headers["accept-encoding"]));
-    res.writeHead(status, { "content-type": type, "cache-control": cache, ...(zip ? { "content-encoding": "gzip", vary: "accept-encoding" } : {}) });
+    const zip = body.length > 1024 && !type.startsWith("font/") && !type.startsWith("image/png") && /\bgzip\b/.test(String(req.headers["accept-encoding"]));
+    res.writeHead(status, { "content-type": type, "cache-control": cache, ...(zip ? { "content-encoding": "gzip", vary: "accept-encoding" } : {}), ...(open ? ACTION_HEADERS : {}) });
     res.end(zip ? gzipSync(body) : body);
   };
   try {
+    const q = Object.fromEntries(url.searchParams), origin = `${req.headers["x-forwarded-proto"] ?? "http"}://${req.headers.host}`;
+    if (open && req.method === "OPTIONS") return send(204, "text/plain", "");
+    if (url.pathname === "/actions.json") return send(200, "application/json", JSON.stringify({ rules: [{ pathPattern: "/p/*", apiPath: "/api/actions/open/*" }] }), "public, max-age=300");
+    if (action) {
+      if (!data.isAddress(action[1])) throw new HttpError(400, "Not a Solana address.");
+      if (req.method === "GET") return send(200, "application/json", JSON.stringify(await actionGet(action[1], q, origin)), "public, max-age=20");
+      if (req.method === "POST") return send(200, "application/json", JSON.stringify(await actionPost(action[1], q, (await body(req)).account)));
+    }
+    // A transaction the visitor's wallet has signed, passed on to the cluster as it is. Nothing here can change or sign it.
+    if (url.pathname === "/api/send" && req.method === "POST") {
+      const { transaction } = await body(req);
+      if (typeof transaction !== "string" || !/^[A-Za-z0-9+/=]{100,1700}$/.test(transaction)) throw new HttpError(400, "Send one signed transaction, base64.");
+      const signature = await rpc("sendTransaction", [transaction, { encoding: "base64", preflightCommitment: "confirmed" }], 2).catch((e: Error) => { throw new HttpError(400, `The cluster did not take the transaction: ${e.message.slice(0, 300)}`); });
+      return send(200, "application/json", JSON.stringify({ signature }));
+    }
     if (req.method !== "GET") return send(405, "text/plain", "Method not allowed");
+    const card = url.pathname.match(/^\/og\/([^/]+)\.png$/);
+    if (card) {
+      if (!data.isAddress(card[1])) throw new HttpError(400, "Not a Solana address.");
+      return send(200, "image/png", await shareImage(card[1]), "public, max-age=600");
+    }
+    const link = url.pathname.match(/^\/p\/([^/]+)$/);
+    if (link) {
+      if (!data.isAddress(link[1])) throw new HttpError(400, "Not a Solana address.");
+      return send(200, "text/html; charset=utf-8", await sharePage(link[1], q, origin), "public, max-age=300");
+    }
     if (url.pathname === "/api/analyst") return await analyst(req, res, Object.fromEntries(url.searchParams));
     if (url.pathname.startsWith("/api/")) {
       return send(200, "application/json", JSON.stringify(await api(url.pathname, Object.fromEntries(url.searchParams))), "public, max-age=20");
@@ -113,6 +153,7 @@ createServer(async (req, res) => {
     if (e.code === "ENOENT" || e.code === "EISDIR") return send(404, "text/plain", "Not found");
     const status = e instanceof HttpError ? e.status : 500;
     if (status === 500) console.error(e);
-    send(status, "application/json", JSON.stringify({ error: e.message }));
+    // `message` is the name the Actions specification gives an error's text.
+    send(status, "application/json", JSON.stringify({ error: e.message, ...(open ? { message: e.message } : {}) }));
   }
 }).listen(Number(process.env.PORT) || 8787, () => console.log(`http://localhost:${Number(process.env.PORT) || 8787}`));

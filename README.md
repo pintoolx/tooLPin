@@ -61,12 +61,62 @@ mix the new range holds, and puts it back around the price. The server builds it
 simulate it, and shows what the simulation did before anything is signed: the new range, the swap,
 what ends up in the position, what is left loose in the wallet, and the cost. A move whose
 simulation fails, or loses more than 1.5% to the swap, is not handed out. The owner signs it in
-their own wallet. tooLPin holds no keys and no funds, has no program of its own on chain, and
-nothing rebalances by itself. The analyst can be given a wallet too: it then starts from the
+their own wallet. tooLPin never holds a wallet's keys or funds, has no program of its own on chain,
+and nothing rebalances by itself. The analyst can be given a wallet too: it then starts from the
 positions it holds and can replay a position's own range, passive or re-centred on exit. One run
 with a wallet was made on the live site on 2026-12-07 (16 tool calls, 84 seconds, nothing removed
 from the brief); the replay of a position's own range was added after it and is checked by running
 the tool alone against the pool page, not yet by a full run.
+
+**Opening a position.** On a pool page a position can be opened from one token the wallet holds
+(SOL is paid as SOL). One transaction swaps part of it in the pool itself, opens the position, and
+adds the liquidity, sized by the program at the price it sees. As with
+a move, the server builds it, has the cluster simulate it, and shows what the simulation's own
+token transfers did before anything is signed: the range, the swap, what goes into the position,
+what is left loose in the wallet, the cost of the swap, and the rent. An opening whose simulation
+fails, loses more than 1.5% to the swap, or would leave more than a quarter of the amount out of
+the position, is not handed out. It is prepared on the nine venues that hold 622 of the 674 open
+pools the site lists: Orca Whirlpool, Raydium CLMM, Byreal CLMM and PancakeSwap v3 (a range around
+the price), Meteora DLMM (a range of at most 69 bins, so on pools with narrow bins it is narrower
+than asked, and the preview says so), Meteora DAMM v2 (the pool's own range), and Raydium CPMM,
+Raydium AMM v4 and PumpSwap (every price, for the pool's LP token). Raydium CLMM and PancakeSwap v3
+size a position from one token, so it is sized to survive the price moving 0.1% before it lands,
+and the narrower the range the more stays in the wallet: 10% to 15% at ±1%, 2.5% to 3% at ±5%,
+under 1% at ±20%. Byreal pools that charge a dynamic fee, Meteora's older pools, MetaDAO, Jupiter Lend,
+Orca's legacy pools, FluxBeam, Saros DLMM, DeFiTuna and Meteora DLMM Pro link to the venue instead.
+An Orca, Raydium CLMM, Byreal, PancakeSwap or DAMM v2 position is made from a new mint, and that
+mint has to sign once to exist; a Meteora DLMM position sits at an address made from the wallet,
+and the LP-token venues create nothing but a token account, so there the wallet is the only
+signer. The
+one-time key for it is made in the visitor's browser and signs after the wallet, the order wallets
+ask for when a transaction has more than one signer; the signed transaction then goes to the
+cluster through the server, which can neither change it nor sign it. Checked by simulation on
+mainnet on 2026-12-07, nothing signed or sent: 100 openings on about 30 pools, at most four per
+venue, of about $100, $2,000 and $20,000, ranges ±1% to ±20%, paying SOL or a stablecoin.
+Transactions were 627 to 1,206 bytes; the swap cost 0.005% to 1.3% of the amount (the higher end on
+thin, high-fee pools); what stayed loose was 0.14% to 0.26% on Meteora and the LP-token venues,
+0.5% on Orca and Byreal, and 0.9% to 12.6% on Raydium CLMM and PancakeSwap v3; rent and network fee
+came to 0.001 to 0.010 SOL, and 0.042 SOL on Meteora DLMM, whose position account is 8 KB. The
+other attempts in those runs were refused: mostly because the test wallet did not hold the token,
+otherwise for the reasons above. The browser's part was walked with a stand-in wallet, one venue
+signed by the wallet alone and one with the page's key: the page's signature verifies. No opening
+has been signed and sent by us.
+
+**Sharing a pool.** "Copy a link to this pool" gives a link (`/p/<pool>?amount=...&pay=...&width=...`)
+whose preview in a chat or a feed carries an image drawn for that pool when it is asked for (its
+name, venue, LP rating, fee yield and size, kept ten minutes), and which opens
+the pool page with the sharer's amount and range filled in. The same opening is served to the
+[Solana Actions specification](https://solana.com/developers/docs/tools/actions), version 2.4:
+`GET /api/actions/open/<pool>` describes it, `POST` with `{"account": ...}` returns the
+transaction, `/actions.json` maps the share link to it, and the cross-origin headers the
+specification asks for are set. The pool page itself is the client it has been checked with.
+Whether a feed turns such a link into buttons is up to clients tooLPin does not control: as
+observed on 2026-12-07, Phantom's documentation says it has discontinued Blinks, and the Dialect
+registry that decided which links unfurl on X did not resolve. The share link is therefore built
+to work as an ordinary link with a preview, and nothing here is claimed to unfurl. A client of the
+Action that sends no key of its own gets the transaction with the mint's signature already on it:
+the server makes that key, signs once and drops it, and the key controls nothing once the mint
+exists.
 
 **Protocols.** Where LPs are paid, venue by venue, with Raydium and Meteora opening into their
 products: pools, TVL, volume, LP fees, the cut of the fee LPs keep as read on chain, fee yield,

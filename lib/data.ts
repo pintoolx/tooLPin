@@ -4,6 +4,7 @@ import { mkdir, readdir, readFile, statfs, writeFile } from "node:fs/promises";
 import { cg, DIR, HttpError, usage } from "./cg.js";
 import { chainInfo } from "./chain.js";
 import { backtest, cleanVol, feesPerLoss, gbmInRangeProb, impliedLiquidity, lvrRate, robustVol, smoothed, tidy, unitAmounts, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
+import { openable } from "./open.js";
 import { compoundsItself } from "./protocols.js";
 import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Before, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats, WalletPosition, WalletView } from "./types.js";
 import { busiestTenth, dailyVolume, grade, heldRange, IDLE_YIELD, markout, offPeg, overall, profitMeasure, regrade, type Check, type Dimension } from "./rating.js";
@@ -181,6 +182,7 @@ export async function pool(address: string): Promise<PoolDetail> {
   const top = [...byAddress.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
   return {
     ...p,
+    opens: !!p.chain.program && openable(p.chain.program),
     tokens: (info.data ?? []).map(tokenHealth),
     stock: stockMints.get(p.base.mint) ?? stockMints.get(p.quote.mint) ?? null,
     stockSide: stockMints.has(p.base.mint) ? "base" : stockMints.has(p.quote.mint) ? "quote" : null,

@@ -13,25 +13,25 @@ import { HttpError } from "./cg.js";
 import { rangeAround } from "./engine.js";
 import type { Move } from "./types.js";
 
-const ORCA = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc", MEMO = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", SYSTEM = "11111111111111111111111111111111";
-const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", ATA = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
-const WSOL = "So11111111111111111111111111111111111111112";
-const LN = Math.log(1.0001), MAX_TICK = 443636, ARRAY = 88, Q64 = 2 ** 64;
+export const ORCA = "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc", MEMO = "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", SYSTEM = "11111111111111111111111111111111";
+export const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", TOKEN_2022 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", ATA = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+export const WSOL = "So11111111111111111111111111111111111111112";
+export const LN = Math.log(1.0001), MAX_TICK = 443636, ARRAY = 88, Q64 = 2 ** 64;
 /** How far the price may run between preparing and landing, as a fraction: past it the transaction fails whole. */
-const SLIP = 0.003;
+export const SLIP = 0.003;
 /** The most a simulated move may cost in swap fee and price impact before it is refused. */
-const MAX_COST = 0.015;
+export const MAX_COST = 0.015;
 
-interface Ix { program: string; keys: [address: string, signer: boolean, writable: boolean][]; data: Buffer }
-const u64 = (v: bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(v); return b; };
-const u128le = (v: bigint) => Buffer.concat([u64(v & 0xffffffffffffffffn), u64(v >> 64n)]);
-const i32 = (v: number) => { const b = Buffer.alloc(4); b.writeInt32LE(v); return b; };
-const disc = (name: string) => createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
+export interface Ix { program: string; keys: [address: string, signer: boolean, writable: boolean][]; data: Buffer }
+export const u64 = (v: bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(v); return b; };
+export const u128le = (v: bigint) => Buffer.concat([u64(v & 0xffffffffffffffffn), u64(v >> 64n)]);
+export const i32 = (v: number) => { const b = Buffer.alloc(4); b.writeInt32LE(v); return b; };
+export const disc = (name: string) => createHash("sha256").update(`global:${name}`).digest().subarray(0, 8);
 const short = (n: number) => { const out: number[] = []; for (; ; n >>= 7) { if (n > 0x7f) out.push((n & 0x7f) | 0x80); else { out.push(n); break; } } return Buffer.from(out); };
-const whole = (v: number) => BigInt(Math.max(0, Math.floor(v)));
-const tickSqrt = (t: number) => 1.0001 ** (t / 2);
+export const whole = (v: number) => BigInt(Math.max(0, Math.floor(v)));
+export const tickSqrt = (t: number) => 1.0001 ** (t / 2);
 
-/** An unsigned legacy transaction: one signature slot, left empty, then the message. `payer` signs and pays. */
+/** An unsigned legacy transaction: a signature slot for each signer, left empty, then the message. `payer` signs first and pays. */
 export function compile(payer: string, blockhash: string, ixs: Ix[]): Buffer {
   const meta = new Map<string, { s: boolean; w: boolean }>([[payer, { s: true, w: true }]]);
   for (const ix of ixs) {
@@ -47,7 +47,8 @@ export function compile(payer: string, blockhash: string, ixs: Ix[]): Buffer {
     short(keys.length), ...keys.map(([a]) => unb58(a)), unb58(blockhash), short(ixs.length),
     ...ixs.map((ix) => Buffer.concat([Buffer.from([at.get(ix.program)!]), short(ix.keys.length), Buffer.from(ix.keys.map(([a]) => at.get(a)!)), short(ix.data.length), ix.data])),
   ]);
-  return Buffer.concat([short(1), Buffer.alloc(64), message]);
+  const signers = count((m) => m.s);
+  return Buffer.concat([short(signers), Buffer.alloc(64 * signers), message]);
 }
 
 export interface Plan {
@@ -62,14 +63,8 @@ export interface Plan {
   depth: number;
 }
 
-/**
- * What to take out, swap and put back to move a position to a range of log-width `width` holding half its value
- * in each token at the price, as the backtest's rebalance does. Amounts are raw units; sizes are worked out on the
- * least each step can pay, so a price that runs inside SLIP leaves a little loose in the wallet and never asks
- * for more than the position held. The swap is sized as if the liquidity at the price ran on unchanged; `depth`
- * replaces that guess with what a simulated swap met.
- */
-export function planMove(pool: { sqrt: bigint; liquidity: bigint; tick: number; spacing: number; fee: number }, pos: { liquidity: bigint; lower: number; upper: number }, width: number, depth?: number): Plan {
+/** The ticks of a range of log-width `width` that holds half its value in each token at the pool's price. */
+function around(pool: { sqrt: bigint; tick: number; spacing: number }, width: number): [lower: number, upper: number] {
   const s = Number(pool.sqrt) / Q64, step = pool.spacing, n = Math.max(1, Math.round(width / LN / step));
   const edge = Math.floor(MAX_TICK / step) * step;
   let lower = Math.round(Math.log(rangeAround(s * s, n * step * LN, 0.5)[0]) / LN / step) * step;
@@ -78,33 +73,66 @@ export function planMove(pool: { sqrt: bigint; liquidity: bigint; tick: number; 
   lower = Math.min(Math.max(lower, -edge), edge - n * step);
   const upper = lower + n * step;
   if (lower < -edge || pool.tick < lower || pool.tick >= upper) throw new HttpError(400, "That range is too wide for this pool.");
+  return [lower, upper];
+}
+
+/**
+ * The swap, in the pool itself, that turns `a` of token A and `b` of token B into the mix the range holds at the
+ * price the swap leaves, and what is then held for certain. `s`, `lo` and `hi` are square-root prices, `depth` the
+ * liquidity the swap trades against, taken to run on unchanged.
+ */
+export function mix(s: number, depth: number, fee: number, a: number, b: number, lo: number, hi: number) {
+  if (!(depth > 0)) throw new HttpError(400, "No other liquidity sits at the price to swap against.");
+  const keep = 1 - fee;
+  // The swap moves the price to x, and the further it moves, the more A and the less B is held. The mismatch with the
+  // range's mix at x therefore rises with x: bisect for the x where it is zero, between selling all A and all B.
+  const holds = (x: number): [number, number] => (x < s ? [a - (depth * (1 / x - 1 / s)) / keep, b + depth * (s - x)] : [a + depth * (1 / s - 1 / x), b - (depth * (x - s)) / keep]);
+  let low = Math.max(lo, 1 / (1 / s + (a * keep) / depth)), high = Math.min(hi, s + (b * keep) / depth);
+  for (let i = 0; i < 60; i++) { const x = (low + high) / 2, [A, B] = holds(x); if (A * (x - lo) < B * (1 / x - 1 / hi)) low = x; else high = x; }
+  const after = (low + high) / 2, aToB = after < s, [A, B] = holds(after), amount = aToB ? a - A : b - B, got = aToB ? B - b : A - a;
+  const swap = whole(amount) > 0n ? { aToB, amount: whole(amount), minOut: whole(got * (1 - SLIP)) } : null;
+  const have: [number, number] = [!swap ? a : aToB ? A : a + got * (1 - SLIP), !swap ? b : aToB ? b + got * (1 - SLIP) : B];
+  return { after, swap, have };
+}
+const bound = (x: number) => BigInt(Math.floor(x * 2 ** 40)) << 24n;
+
+/**
+ * What to take out, swap and put back to move a position to a range of log-width `width` holding half its value
+ * in each token at the price, as the backtest's rebalance does. Amounts are raw units; sizes are worked out on the
+ * least each step can pay, so a price that runs inside SLIP leaves a little loose in the wallet and never asks
+ * for more than the position held. The swap is sized as if the liquidity at the price ran on unchanged; `depth`
+ * replaces that guess with what a simulated swap met.
+ */
+export function planMove(pool: { sqrt: bigint; liquidity: bigint; tick: number; spacing: number; fee: number }, pos: { liquidity: bigint; lower: number; upper: number }, width: number, depth?: number): Plan {
+  const s = Number(pool.sqrt) / Q64, [lower, upper] = around(pool, width);
   if (lower === pos.lower && upper === pos.upper) throw new HttpError(400, "The position is already in that range.");
 
   const L0 = Number(pos.liquidity), lo0 = tickSqrt(pos.lower), hi0 = tickSqrt(pos.upper), inside = Math.min(Math.max(s, lo0), hi0), live = s > lo0 && s < hi0;
   // What an out-of-range position pays out does not depend on the price, so only rounding is allowed for there.
   const least = live ? 1 - SLIP : 1 - 1e-6, a = L0 * (1 / inside - 1 / hi0) * least, b = L0 * (inside - lo0) * least;
   // The swap trades against what is left at the price once this position has gone.
-  const lo = tickSqrt(lower), hi = tickSqrt(upper), keep = 1 - pool.fee;
+  const lo = tickSqrt(lower), hi = tickSqrt(upper);
   depth ??= Number(pool.liquidity) - (live ? L0 : 0);
-  if (!(depth > 0)) throw new HttpError(400, "No other liquidity sits at the price to swap against.");
-  // The swap moves the price to x, and the further it moves, the more A and the less B is held. The mismatch with the
-  // new range's mix at x therefore rises with x: bisect for the x where it is zero, between selling all A and all B.
-  const holds = (x: number): [number, number] => (x < s ? [a - (depth * (1 / x - 1 / s)) / keep, b + depth * (s - x)] : [a + depth * (1 / s - 1 / x), b - (depth * (x - s)) / keep]);
-  let low = Math.max(lo, 1 / (1 / s + (a * keep) / depth)), high = Math.min(hi, s + (b * keep) / depth);
-  for (let i = 0; i < 60; i++) { const x = (low + high) / 2, [A, B] = holds(x); if (A * (x - lo) < B * (1 / x - 1 / hi)) low = x; else high = x; }
-  const after = (low + high) / 2, aToB = after < s, [A, B] = holds(after), amount = aToB ? a - A : b - B, got = aToB ? B - b : A - a;
-  const swap = whole(amount) > 0n ? { aToB, amount: whole(amount), minOut: whole(got * (1 - SLIP)) } : null;
-  const haveA = !swap ? a : aToB ? A : a + got * (1 - SLIP), haveB = !swap ? b : aToB ? b + got * (1 - SLIP) : B;
-  const seed = whole(Math.min(haveA / (1 / after - 1 / hi), haveB / (after - lo)) / 1000);
+  const { after, swap, have } = mix(s, depth, pool.fee, a, b, lo, hi);
+  const seed = whole(Math.min(have[0] / (1 / after - 1 / hi), have[1] / (after - lo)) / 1000);
   if (seed < 1n) throw new HttpError(400, "The position is too small to move.");
-  const bound = (x: number) => BigInt(Math.floor(x * 2 ** 40)) << 24n;
-  return { lower, upper, out: [whole(a), whole(b)], swap, seed, max: [whole(haveA * 0.998), whole(haveB * 0.998)], sqrtMin: bound(after * (1 - SLIP)), sqrtMax: bound(after * (1 + SLIP)), depth };
+  return { lower, upper, out: [whole(a), whole(b)], swap, seed, max: [whole(have[0] * 0.998), whole(have[1] * 0.998)], sqrtMin: bound(after * (1 - SLIP)), sqrtMax: bound(after * (1 + SLIP)), depth };
 }
 
-const ata = (owner: string, mint: string, program: string) => pda([unb58(owner), unb58(program), unb58(mint)], ATA);
-const tickArray = (pool: string, tick: number, spacing: number, offset = 0) => pda(["tick_array", unb58(pool), String((Math.floor(tick / (ARRAY * spacing)) + offset) * ARRAY * spacing)], ORCA);
+/**
+ * The same for a position that does not exist yet: `a` of token A and `b` of token B, raw units, of which one is
+ * usually nothing, go into a new range of log-width `width` around the price after one swap in the pool itself.
+ */
+export function planOpen(pool: { sqrt: bigint; liquidity: bigint; tick: number; spacing: number; fee: number }, a: number, b: number, width: number, depth = Number(pool.liquidity)): Omit<Plan, "out" | "seed"> & { after: number } {
+  const s = Number(pool.sqrt) / Q64, [lower, upper] = around(pool, width);
+  const { after, swap, have } = mix(s, depth, pool.fee, a, b, tickSqrt(lower), tickSqrt(upper));
+  return { lower, upper, swap, max: [whole(have[0] * 0.998), whole(have[1] * 0.998)], sqrtMin: bound(after * (1 - SLIP)), sqrtMax: bound(after * (1 + SLIP)), depth, after };
+}
+
+export const ata = (owner: string, mint: string, program: string) => pda([unb58(owner), unb58(program), unb58(mint)], ATA);
+export const tickArray = (pool: string, tick: number, spacing: number, offset = 0) => pda(["tick_array", unb58(pool), String((Math.floor(tick / (ARRAY * spacing)) + offset) * ARRAY * spacing)], ORCA);
 /** Accounts as they are now, uncached: a transaction is sized on them. */
-async function fresh(addresses: string[]): Promise<({ owner: string; lamports: number; data: Buffer } | null)[]> {
+export async function fresh(addresses: string[]): Promise<({ owner: string; lamports: number; data: Buffer } | null)[]> {
   const result = await rpc("getMultipleAccounts", [addresses, { encoding: "base64", commitment: "confirmed" }]);
   return result.value.map((v: any) => v && { owner: v.owner, lamports: v.lamports, data: Buffer.from(v.data[0], "base64") });
 }

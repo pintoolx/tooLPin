@@ -3,6 +3,7 @@ import { backtest, candidates, forecast, realizedVol, scan, smoothed, type Bands
 import type { CandlesResponse, CompareRow, LiquidityHistory, Peers, PoolDetail, PoolRisk, StockAsset, TokenHealth } from "../lib/types.js";
 import { compoundsItself, PROTOCOLS } from "../lib/protocols.js";
 import { toggleWatch, watched } from "./home.js";
+import { openPanel, wireOpen } from "./open.js";
 import { badge, ratingPanel, summary } from "./rating.js";
 import { $, api, app, esc, feeCell, flags, message, MODEL, nav, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
 
@@ -113,7 +114,7 @@ export async function renderPool(address: string) {
       ${p.flags.map((f) => (f.id === "history" ? `<p class="muted">${esc(f.text)}</p>` : `<div class="notice">${esc(f.text)}</div>`)).join("")}
       ${c.note ? `<div class="notice ${closed ? "" : "info"}">${esc(c.note)}</div>` : ""}
     </section>
-    <nav class="jump" aria-label="On this page">${[["rating", "Rating"], ["stats", "Figures"], ["price-chart", "Price"], ["peers", "Other venues"], ["backtest", "Backtest"], ["forecast", "Forecast"]].filter(([id]) => id !== "rating" || !closed).map(([id, l]) => `<button type="button" data-jump="${id}">${l}</button>`).join("")}</nav>
+    <nav class="jump" aria-label="On this page">${[["rating", "Rating"], ["stats", "Figures"], ["price-chart", "Price"], ["peers", "Other venues"], ["backtest", "Backtest"], ["forecast", "Forecast"], ["open", "Open a position"]].filter(([id]) => (id !== "rating" && id !== "open") || !closed).map(([id, l]) => `<button type="button" data-jump="${id}">${l}</button>`).join("")}</nav>
     ${closed ? "" : `<section class="panel" id="rating"><span class="eyebrow">Rating</span><h2>Is this pool worth an LP's capital?</h2><div id="rating-body"><p class="muted">Working out the rating from 90 days of candles and sampled trades. A pool opened for the first time takes about a minute.</p></div></section>`}
     <section class="summary" id="stats">
       ${stat("Price", sig(p.price), `${esc(p.quote.symbol)} per ${esc(p.base.symbol)}`, "accent")}
@@ -194,7 +195,8 @@ export async function renderPool(address: string) {
       <section class="summary" id="fc-stats"></section>
       <div class="chart tall" id="fc-chart-wrap" hidden><canvas id="fc-chart"></canvas></div>
       <ul class="assume" id="fc-assume"></ul>
-    </section>`}
+    </section>
+    ${openPanel(p, venuePage)}`}
     <section class="panel"><details><summary>Last ${p.recent.tape.length} trades</summary><div class="table-wrap"><table><thead><tr><th>Time, UTC</th><th>Side</th><th class="num">Size</th><th class="num">Price</th><th>Signer</th></tr></thead><tbody>
       ${p.recent.tape.map((t) => `<tr><td>${new Date(t.t * 1000).toISOString().slice(11, 19)}</td><td class="${t.side > 0 ? "ok" : "bad"}">${t.side > 0 ? "Buy" : "Sell"}</td><td class="num">${usd(t.usd)}</td><td class="num">${sig(t.price, 6)}</td><td class="mono">${esc(t.from.slice(0, 4))}…${esc(t.from.slice(-4))}</td></tr>`).join("")}</tbody></table></div></details></section>`;
 
@@ -203,6 +205,7 @@ export async function renderPool(address: string) {
   const paintWatch = () => { const on = watched().has(p.address); watch.setAttribute("aria-pressed", String(on)); watch.textContent = on ? "Watching" : "Watch"; };
   watch.onclick = () => { toggleWatch(p.address); paintWatch(); };
   paintWatch();
+  if (!closed) wireOpen(p);
   app.querySelector(".jump")?.addEventListener("click", (e) => { const id = (e.target as HTMLElement).closest<HTMLElement>("[data-jump]")?.dataset.jump; if (id) document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); });
 
   // Same pair elsewhere and hedge venues: slower and optional, so they fill in on their own.

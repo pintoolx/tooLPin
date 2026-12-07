@@ -39,7 +39,7 @@ async function connect(w: StdWallet) {
 }
 
 const B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-function b58(bytes: Uint8Array) {
+export function b58(bytes: Uint8Array) {
   let n = 0n, s = "";
   for (const b of bytes) n = (n << 8n) | BigInt(b);
   for (; n > 0n; n /= 58n) s = B58[Number(n % 58n)] + s;
@@ -47,21 +47,25 @@ function b58(bytes: Uint8Array) {
   return s;
 }
 /**
- * Hands a prepared transaction to the wallet that holds `owner`, which shows it, signs it and sends it.
+ * Hands a prepared transaction to the wallet that holds `owner` through one of its signing features.
  * A wallet connected on an earlier visit answers a silent connect; otherwise the visitor is asked to connect.
  */
-async function signAndSend(owner: string, transaction: string): Promise<string> {
-  const able = solanaWallets().filter((w) => w.features["solana:signAndSendTransaction"]);
+async function withWallet<T>(owner: string, feature: string, transaction: string, use: (sign: any, request: object) => Promise<T>): Promise<T> {
+  const able = solanaWallets().filter((w) => w.features[feature]);
   if (!able.length) throw new Error("No wallet in this browser can sign a Solana transaction.");
   for (const silent of [true, false]) for (const w of able) {
     const { accounts } = await w.features["standard:connect"].connect(silent ? { silent: true } : undefined).catch(() => ({ accounts: [] }));
     const account = (accounts ?? []).find((a: { address: string }) => a.address === owner);
-    if (!account) continue;
-    const [sent] = await w.features["solana:signAndSendTransaction"].signAndSendTransaction({ account, chain: "solana:mainnet", transaction: Uint8Array.from(atob(transaction), (c) => c.charCodeAt(0)) });
-    return b58(sent.signature);
+    if (account) return use(w.features[feature], { account, chain: "solana:mainnet", transaction: Uint8Array.from(atob(transaction), (c) => c.charCodeAt(0)) });
   }
   throw new Error(`None of this browser's wallets holds ${short(owner)}.`);
 }
+/** The wallet shows the transaction, signs it and sends it. Returns the transaction's signature. */
+export const signAndSend = (owner: string, transaction: string): Promise<string> =>
+  withWallet(owner, "solana:signAndSendTransaction", transaction, async (f, request) => b58((await f.signAndSendTransaction(request))[0].signature));
+/** The wallet shows the transaction and signs it without sending: for one that another key still has to sign after it. */
+export const signOnly = (owner: string, transaction: string): Promise<Uint8Array> =>
+  withWallet(owner, "solana:signTransaction", transaction, async (f, request) => (await f.signTransaction(request))[0].signedTransaction);
 
 export async function renderWallet(address?: string) {
   if (!address) return renderConnect();

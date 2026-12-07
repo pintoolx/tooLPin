@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { b58 } from "../lib/chain.js";
-import { compile, planMove } from "../lib/move.js";
+import { compile, mix, planMove, planOpen } from "../lib/move.js";
 
 const LN = Math.log(1.0001), sq = (t: number) => 1.0001 ** (t / 2);
 // Orca SOL/USDC as it stood on 2026-12-06: raw price 0.0628 USDC units per lamport, tick spacing 4, 0.04% fee.
@@ -45,4 +45,38 @@ test("a transaction lists signer, writable and read-only accounts in the order i
   assert.deepEqual(keys, [payer, b, a, program]); // b became writable in the second instruction
   assert.equal(b58(m.subarray(132, 164)), hash);
   assert.deepEqual([...m.subarray(164)], [2, 3, 3, 1, 2, 0, 2, 7, 8, 3, 1, 1, 0]);
+});
+
+test("a new position from one token swaps into the range's mix and asks for no more than was paid", () => {
+  // 100 USDC, all token B, into a range 5% each side.
+  const paid = 100e6, plan = planOpen(pool, 0, paid, 2 * Math.log(1.05));
+  assert.ok(plan.lower % 4 === 0 && plan.lower <= tick && tick < plan.upper && plan.swap && !plan.swap.aToB);
+  assert.ok(Math.abs((plan.upper - plan.lower) * LN - 2 * Math.log(1.05)) < 4 * LN);
+  // Replay the swap with the pool's own arithmetic: B in, less the fee, moves the price up.
+  const s = Number(pool.sqrt) / 2 ** 64, depth = Number(pool.liquidity), sold = Number(plan.swap.amount);
+  const after = s + (sold * (1 - pool.fee)) / depth, got = depth * (1 / s - 1 / after), [maxA, maxB] = plan.max.map(Number);
+  assert.ok(got >= Number(plan.swap.minOut) && maxA <= got && maxB <= paid - sold);
+  const perA = 1 / after - 1 / sq(plan.upper), perB = after - sq(plan.lower), L = Math.min(maxA / perA, maxB / perB);
+  const loose = ((got - L * perA) * after * after + (paid - sold - L * perB)) / paid;
+  assert.ok(loose >= 0 && loose < 0.01, `loose ${loose}`);
+  // Paying in the other token swaps the other way.
+  assert.ok(planOpen(pool, 1e9, 0, 2 * Math.log(1.05)).swap?.aToB);
+});
+
+test("a transaction that a second key signs has a slot for it, after the payer's", () => {
+  const k = (n: number) => b58(Buffer.alloc(32, n)), [payer, mint, program, hash] = [1, 2, 4, 9].map(k);
+  const tx = compile(payer, hash, [{ program, keys: [[mint, true, true], [payer, true, true]], data: Buffer.alloc(0) }]);
+  assert.deepEqual([...tx.subarray(0, 129)], [2, ...Array(128).fill(0)]);
+  const m = tx.subarray(129);
+  assert.deepEqual([...m.subarray(0, 4)], [2, 0, 1, 3]);
+  assert.deepEqual([0, 1].map((i) => b58(m.subarray(4 + 32 * i, 36 + 32 * i))), [payer, mint]);
+});
+
+test("over every price, the swap leaves what is held in the pool's own ratio, whichever token is paid", () => {
+  // A constant-product pool is one range over every price: 150 raw B per raw A, depth sqrt(reserve A * reserve B).
+  for (const [a, b] of [[0, 1_000_000], [10_000, 0]]) {
+    const { after, swap, have } = mix(Math.sqrt(150), 1e9, 0.003, a, b, 0, Infinity);
+    assert.ok(swap && swap.aToB === a > 0, "the paid token is the one sold");
+    assert.ok(Math.abs(have[1] / have[0] / (after * after) - 1) < 0.005, `held ${have} at ${after * after}`);
+  }
 });

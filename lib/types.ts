@@ -99,6 +99,28 @@ export interface Move {
   rentLamports: number;
   slip: number;
 }
+/** A new position, prepared and simulated but not signed by the wallet. Amounts are whole tokens, [token A, token B]. */
+export interface Open {
+  pool: string; venue: string; mintA: string; mintB: string; decimalsA: number; decimalsB: number;
+  /** Base64. It names a recent blockhash, so it is good for about a minute. */
+  transaction: string;
+  /** The address that still has to sign besides the wallet, when the page made the key for it; null when nothing else is missing. */
+  cosigner: string | null;
+  /** Prices are token B per token A, in whole tokens. `range` is null where liquidity covers every price. */
+  price: number; range: [lower: number, upper: number] | null;
+  paid: [a: number, b: number];
+  swap: { sell: "A" | "B"; amount: number; receive: number } | null;
+  /** What the simulation put into the position, and what it left loose in the wallet. */
+  added: [a: number, b: number];
+  loose: [a: number, b: number];
+  /** Value lost to the swap's fee and price impact, as a fraction of what was paid, at the price before the swap. */
+  cost: number;
+  /** SOL that leaves the wallet besides the tokens: rent for the position's accounts, which closing them returns, and the network fee. */
+  rentLamports: number;
+  slip: number;
+  /** Anything the venue's position calls for saying, such as a range cut short. */
+  note: string | null;
+}
 /** Grades on an earlier day, from the daily snapshot. */
 export interface Before { day: string; grades: Record<string, string | null> }
 export interface WalletView { owner: string; positions: WalletPosition[]; /** Positions found but not shown, and why. */ skipped: string[] }
@@ -135,6 +157,8 @@ export interface LiquidityEstimate { L: number; low: number; high: number; windo
 export interface TapeTrade { t: number; side: number; usd: number; price: number; from: string; tx: string }
 
 export interface PoolDetail extends Pool {
+  /** Whether tooLPin prepares the opening of a position on this pool's venue. */
+  opens: boolean;
   tokens: TokenHealth[];
   stock: StockRef | null;
   stockSide: "base" | "quote" | null;
