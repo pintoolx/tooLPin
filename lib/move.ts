@@ -81,7 +81,7 @@ function around(pool: { sqrt: bigint; tick: number; spacing: number }, width: nu
  * price the swap leaves, and what is then held for certain. `s`, `lo` and `hi` are square-root prices, `depth` the
  * liquidity the swap trades against, taken to run on unchanged.
  */
-export function mix(s: number, depth: number, fee: number, a: number, b: number, lo: number, hi: number) {
+export function mix(s: number, depth: number, fee: number, a: number, b: number, lo: number, hi: number, slip = SLIP) {
   if (!(depth > 0)) throw new HttpError(400, "No other liquidity sits at the price to swap against.");
   const keep = 1 - fee;
   // The swap moves the price to x, and the further it moves, the more A and the less B is held. The mismatch with the
@@ -90,8 +90,8 @@ export function mix(s: number, depth: number, fee: number, a: number, b: number,
   let low = Math.max(lo, 1 / (1 / s + (a * keep) / depth)), high = Math.min(hi, s + (b * keep) / depth);
   for (let i = 0; i < 60; i++) { const x = (low + high) / 2, [A, B] = holds(x); if (A * (x - lo) < B * (1 / x - 1 / hi)) low = x; else high = x; }
   const after = (low + high) / 2, aToB = after < s, [A, B] = holds(after), amount = aToB ? a - A : b - B, got = aToB ? B - b : A - a;
-  const swap = whole(amount) > 0n ? { aToB, amount: whole(amount), minOut: whole(got * (1 - SLIP)) } : null;
-  const have: [number, number] = [!swap ? a : aToB ? A : a + got * (1 - SLIP), !swap ? b : aToB ? b + got * (1 - SLIP) : B];
+  const swap = whole(amount) > 0n ? { aToB, amount: whole(amount), minOut: whole(got * (1 - slip)) } : null;
+  const have: [number, number] = [!swap ? a : aToB ? A : a + got * (1 - slip), !swap ? b : aToB ? b + got * (1 - slip) : B];
   return { after, swap, have };
 }
 const bound = (x: number) => BigInt(Math.floor(x * 2 ** 40)) << 24n;
@@ -123,9 +123,9 @@ export function planMove(pool: { sqrt: bigint; liquidity: bigint; tick: number; 
  * The same for a position that does not exist yet: `a` of token A and `b` of token B, raw units, of which one is
  * usually nothing, go into a new range of log-width `width` around the price after one swap in the pool itself.
  */
-export function planOpen(pool: { sqrt: bigint; liquidity: bigint; tick: number; spacing: number; fee: number }, a: number, b: number, width: number, depth = Number(pool.liquidity)): Omit<Plan, "out" | "seed"> & { after: number } {
+export function planOpen(pool: { sqrt: bigint; liquidity: bigint; tick: number; spacing: number; fee: number }, a: number, b: number, width: number, depth = Number(pool.liquidity), slip = SLIP): Omit<Plan, "out" | "seed"> & { after: number } {
   const s = Number(pool.sqrt) / Q64, [lower, upper] = around(pool, width);
-  const { after, swap, have } = mix(s, depth, pool.fee, a, b, tickSqrt(lower), tickSqrt(upper));
+  const { after, swap, have } = mix(s, depth, pool.fee, a, b, tickSqrt(lower), tickSqrt(upper), slip);
   return { lower, upper, swap, max: [whole(have[0] * 0.998), whole(have[1] * 0.998)], sqrtMin: bound(after * (1 - SLIP)), sqrtMax: bound(after * (1 + SLIP)), depth, after };
 }
 

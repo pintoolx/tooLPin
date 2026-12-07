@@ -11,6 +11,8 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 import { b58, key, pda, rpc, u128, unb58 } from "./chain.js";
 import { HttpError } from "./cg.js";
+import { candles } from "./data.js";
+import { cleanVol, YEAR } from "./engine.js";
 import { ATA, ARRAY, type Ix, LN, MAX_COST, MEMO, ORCA, Q64, SLIP, SYSTEM, TOKEN, TOKEN_2022, WSOL, ata, compile, disc, fresh, i32, mix, planOpen, tickArray, tickSqrt, u128le, u64, whole } from "./move.js";
 import type { Open } from "./types.js";
 
@@ -32,10 +34,16 @@ const i32be = (v: number) => { const b = Buffer.alloc(4); b.writeInt32BE(v); ret
 const i64 = (v: number) => { const b = Buffer.alloc(8); b.writeBigInt64LE(BigInt(v)); return b; };
 const NO_ARRAYS = "No position has used that part of this pool's price range yet, and opening it costs rent tooLPin does not ask for. Try a narrower range.";
 /**
- * How far, as a fraction of the square-root price, the price may run the wrong way before an opening sized on one
- * token fails: 0.1% of the price. ponytail: one figure for every pool; scale it by the pair's volatility if too many fail.
+ * How far, as a fraction of the price, the price may run the wrong way before an opening sized on one token fails.
+ * It is the pool's own one-minute moves over the last day, scaled to the TRIP seconds between the page's last
+ * simulation and the landing (the page prepares again when the visitor presses sign), Z deviations out: about one
+ * opening in ten fails whole in the wallet's check. Never under FLOOR, which a dollar pair's price bounces across in
+ * a minute; 0.1% when there are no candles. Measured on 2026-12-07: SOL/USDC moved up more than 0.1% in 20% of minutes,
+ * two dollar pairs never more than 0.022%.
  */
-const HOLD = 0.0005;
+const TRIP = 20, Z = 1.3, FLOOR = 0.0002;
+const band = (pool: string) => candles(pool, "minute", "1", 1).then((c) => cleanVol(c.candles), () => null)
+  .then((vol) => Math.max(FLOOR, vol == null ? 0.001 : Z * vol * Math.sqrt(TRIP / YEAR)));
 /** Token A and token B per unit of liquidity at square-root price `x` in a range from `lo` to `hi`. */
 const per = (x: number, lo: number, hi: number): [number, number] => { const y = Math.min(Math.max(x, lo), hi); return [1 / y - 1 / hi, y - lo]; };
 
@@ -56,7 +64,7 @@ const raydium = (program: string, name: string) => async (pool: string, w: Buffe
   return {
     name, mintA, mintB, fee, signs: true,
     async build(q) {
-      const [now] = await fresh([pool]);
+      const [[now], hold] = await Promise.all([fresh([pool]), byreal ? SLIP : band(pool)]);
       if (!now) throw new HttpError(502, "The pool account could not be read.");
       const d = now.data;
       if (d[389] & 0x11) throw new HttpError(400, "This pool is paused for new positions or for swaps.");
@@ -64,20 +72,24 @@ const raydium = (program: string, name: string) => async (pool: string, w: Buffe
       const state = { sqrt: u128(d, 253), liquidity: u128(d, 237), tick: d.readInt32LE(269), spacing, fee }, payA = q.a > 0, paid = payA ? q.a : q.b;
       // Raydium and PancakeSwap size the position on one token, at the price they see, and take what that needs of the
       // other up to a ceiling. Here the one is what the swap pays out and the other is what is left of the amount paid,
-      // so the swap is planned on a little less than the amount: what is held back covers the price running HOLD the
+      // so the swap is planned on a little less than the amount: what is held back covers the price running `hold` the
       // wrong way before the transaction lands, and stays in the wallet otherwise. The narrower the range, the more a
-      // small move changes the mix it needs, so the more is held back. Byreal sizes on both, like Orca.
-      let budget = paid, plan = planOpen(state, payA ? budget : 0, payA ? 0 : budget, q.width, q.depth);
+      // small move changes the mix it needs, so the more is held back. The swap's least payout is the same `hold`
+      // short, since a price that ran further fails the opening anyway. Byreal sizes on both, like Orca.
+      const plans = (budget: number) => planOpen(state, payA ? budget : 0, payA ? 0 : budget, q.width, q.depth, hold);
+      // The token the swap pays out is all put in, less a hair for the program's rounding.
+      const base = (pl: ReturnType<typeof planOpen>) => (pl.swap ? whole(Number(pl.swap.minOut) * 0.9999) : pl.max[payA ? 1 : 0]);
+      let budget = paid, plan = plans(budget);
       for (let i = 0; !byreal && i < 4; i++) {
-        const lo = tickSqrt(plan.lower), hi = tickSqrt(plan.upper), [perA, perB] = per(plan.after * (payA ? 1 - HOLD : 1 + HOLD), lo, hi);
+        const lo = tickSqrt(plan.lower), hi = tickSqrt(plan.upper), [perA, perB] = per(plan.after * Math.sqrt(payA ? 1 - hold : 1 + hold), lo, hi);
         if (!(perA > 0 && perB > 0)) throw new HttpError(400, "That range is too narrow for the price to stay inside it while the transaction lands.");
-        const got = Number(plan.max[payA ? 1 : 0]), need = payA ? (got / perB) * perA : (got / perA) * perB, total = Number(plan.swap?.amount ?? 0n) + need;
+        const got = Number(base(plan)), need = payA ? (got / perB) * perA : (got / perA) * perB, total = Number(plan.swap?.amount ?? 0n) + need;
         if (total <= paid) break;
         budget *= (paid / total) * 0.999;
-        plan = planOpen(state, payA ? budget : 0, payA ? 0 : budget, q.width, q.depth);
+        plan = plans(budget);
       }
       const sold = plan.swap?.amount ?? 0n, rest = BigInt(paid) - sold;
-      const max: [bigint, bigint] = byreal ? plan.max : payA ? [rest, plan.max[1]] : [plan.max[0], rest];
+      const max: [bigint, bigint] = byreal ? plan.max : payA ? [rest, base(plan)] : [base(plan), rest];
       const lowStart = start(plan.lower), highStart = start(plan.upper), lower = array(lowStart), upper = array(highStart);
       const extension = pda(["pool_tick_array_bitmap_extension", unb58(pool)], program);
       const [l, u, ext] = await fresh([lower, upper, extension]);
@@ -113,7 +125,7 @@ const raydium = (program: string, name: string) => async (pool: string, w: Buffe
         // Liquidity 0 with a base token: the program sizes the position on that token. Byreal ignores the flag and sizes on both.
         data: Buffer.concat([disc("open_position_with_token22_nft"), i32(plan.lower), i32(plan.upper), i32(lowStart), i32(highStart), u128le(0n), u64(max[0]), u64(max[1]), Buffer.from([0]), byreal ? Buffer.from([0]) : Buffer.from([1, payA ? 0 : 1])]) });
       return {
-        ixs, swapAt: plan.swap ? 0 : null, addAt: [ixs.length - 1], range: [tickSqrt(plan.lower), tickSqrt(plan.upper)], s0: Number(state.sqrt) / Q64, depth: plan.depth, watch: [pool, personal], slip: byreal ? SLIP : 2 * HOLD,
+        ixs, swapAt: plan.swap ? 0 : null, addAt: [ixs.length - 1], range: [tickSqrt(plan.lower), tickSqrt(plan.upper)], s0: Number(state.sqrt) / Q64, depth: plan.depth, watch: [pool, personal], slip: hold,
         verify([w1, p]) {
           if (!w1 || !p || p.readInt32LE(73) !== plan.lower || p.readInt32LE(77) !== plan.upper || u128(p, 81) === 0n) throw new HttpError(502, "The simulated position did not end in the planned range, so nothing was prepared.");
           return { s1: Number(u128(w1, 253)) / Q64 };

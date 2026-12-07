@@ -80,9 +80,14 @@ pools the site lists: Orca Whirlpool, Raydium CLMM, Byreal CLMM and PancakeSwap 
 the price), Meteora DLMM (a range of at most 69 bins, so on pools with narrow bins it is narrower
 than asked, and the preview says so), Meteora DAMM v2 (the pool's own range), and Raydium CPMM,
 Raydium AMM v4 and PumpSwap (every price, for the pool's LP token). Raydium CLMM and PancakeSwap v3
-size a position from one token, so it is sized to survive the price moving 0.1% before it lands,
-and the narrower the range the more stays in the wallet: 10% to 15% at ±1%, 2.5% to 3% at ±5%,
-under 1% at ±20%. Byreal pools that charge a dynamic fee, Meteora's older pools, MetaDAO, Jupiter Lend,
+size a position from one token, so it is sized to survive the price running against it before it
+lands, by as far as that pool's own one-minute moves over the last day reach in 20 seconds (1.3
+deviations, never under 0.02%), and the narrower the range the more stays in the wallet. The page
+prepares the transaction again when the visitor presses sign, so 20 seconds is the wallet's
+confirmation, not the reading of the preview. Measured on 2026-12-07 on nine pools: dollar pairs
+(band 0.02%) left 2.1% at ±1%, 0.5% at ±5% and 0.2% at ±20%; SOL/USDC, RAY/SOL, a tokenized stock
+and a small token (band 0.11% to 0.13%) left 9% to 18% at ±1%, 2.4% to 3% at ±5% and under 1% at
+±20%. Byreal pools that charge a dynamic fee, Meteora's older pools, MetaDAO, Jupiter Lend,
 Orca's legacy pools, FluxBeam, Saros DLMM, DeFiTuna and Meteora DLMM Pro link to the venue instead.
 An Orca, Raydium CLMM, Byreal, PancakeSwap or DAMM v2 position is made from a new mint, and that
 mint has to sign once to exist; a Meteora DLMM position sits at an address made from the wallet,
@@ -95,7 +100,8 @@ mainnet on 2026-12-07, nothing signed or sent: 100 openings on about 30 pools, a
 venue, of about $100, $2,000 and $20,000, ranges ±1% to ±20%, paying SOL or a stablecoin.
 Transactions were 627 to 1,206 bytes; the swap cost 0.005% to 1.3% of the amount (the higher end on
 thin, high-fee pools); what stayed loose was 0.14% to 0.26% on Meteora and the LP-token venues,
-0.5% on Orca and Byreal, and 0.9% to 12.6% on Raydium CLMM and PancakeSwap v3; rent and network fee
+0.5% on Orca and Byreal, and 0.9% to 12.6% on Raydium CLMM and PancakeSwap v3 (before the band
+followed each pool's volatility; see above for after); rent and network fee
 came to 0.001 to 0.010 SOL, and 0.042 SOL on Meteora DLMM, whose position account is 8 KB. The
 other attempts in those runs were refused: mostly because the test wallet did not hold the token,
 otherwise for the reasons above. The browser's part was walked with a stand-in wallet, one venue

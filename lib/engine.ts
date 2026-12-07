@@ -10,7 +10,7 @@
 // by the sqrt-price weighting across the range, small for narrow ranges). Add a per-bin
 // model if DLMM curve / bid-ask shapes need to be exact.
 
-const YEAR = 31557600;
+export const YEAR = 31557600;
 
 /** [t, open, high, low, close, volumeUsd, quoteUsd] */
 export type Candle = [t: number, open: number, high: number, low: number, close: number, volumeUsd: number, quoteUsd: number];

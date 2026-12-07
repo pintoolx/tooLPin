@@ -52,7 +52,17 @@ export function wireOpen(p: PoolDetail) {
   };
   if (!form) return;
 
-  let ready: { o: Open; key: CryptoKeyPair | null } | null = null;
+  type Ready = { o: Open; key: CryptoKeyPair | null; q: URLSearchParams };
+  let ready: Ready | null = null;
+  // The one-time key for the position's own address, where the venue's positions need one, is kept for a second try.
+  async function prepare(owner: string, q: URLSearchParams, key?: CryptoKeyPair | null): Promise<Ready> {
+    key ??= await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]).catch(() => null) as CryptoKeyPair | null;
+    if (key) q.set("signer", b58(new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey))));
+    const res = await fetch(`/api/actions/open/${p.address}?${q}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ account: owner }) });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
+    return { o: d.open, key, q };
+  }
   $("open-prepare").onclick = async () => {
     const owner = savedWallet();
     out.innerHTML = ""; ready = null;
@@ -60,20 +70,14 @@ export function wireOpen(p: PoolDetail) {
     if (!(Number(field("amount")) > 0)) { status.textContent = "Give an amount above zero."; return; }
     status.textContent = "Preparing and simulating on Solana…";
     try {
-      // The one-time key for the position's own address, where the venue's positions need one.
-      const key = await crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]).catch(() => null) as CryptoKeyPair | null;
-      const q = new URLSearchParams({ amount: field("amount"), pay: field("pay"), width: field("width") });
-      if (key) q.set("signer", b58(new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey))));
-      const res = await fetch(`/api/actions/open/${p.address}?${q}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ account: owner }) });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error ?? `HTTP ${res.status}`);
+      const r = await prepare(owner, new URLSearchParams({ amount: field("amount"), pay: field("pay"), width: field("width") }));
       if (!location.hash.startsWith(`#/pool/${p.address}`)) return;
-      ready = { o: d.open, key };
-      paint(d.open);
+      ready = r;
+      paint(r.o);
     } catch (e) { status.textContent = `Not prepared: ${message(e)}`; }
   };
 
-  function paint(o: Open) {
+  function paint(o: Open, signing = false) {
     // The transaction speaks of token A and B in the pool's mint order; the page speaks of base and quote.
     const forward = o.mintA === p.base.mint, base = p.base.symbol, quote = p.quote.symbol;
     const pair = (v: [number, number]) => (forward ? v : [v[1], v[0]]), price = (v: number) => (forward ? v : 1 / v);
@@ -92,16 +96,25 @@ export function wireOpen(p: PoolDetail) {
         <dt>Rent and network fee</dt><dd>${sig(o.rentLamports / 1e9)} SOL; closing the position returns the rent</dd>
       </dl>
       ${o.note ? `<p class="muted">${esc(o.note)}</p>` : ""}
-      <p class="muted">Simulated on Solana just now; nothing has been sent. It is one transaction: if the price runs more than ${pct(o.slip, 1)} before it lands, all of it fails and nothing changes, and it expires in about a minute. The swap can land up to ${pct(o.slip, 1)} worse than shown. Dollar figures use CoinGecko's token prices.</p>
-      <div class="actions"><button type="button" class="primary" id="open-sign">Sign and send in your wallet</button></div>`;
+      <p class="muted">Simulated on Solana just now; nothing has been sent. Pressing sign prepares and simulates it once more at that moment's price, and these figures change to that run's. It is one transaction: if the price runs more than ${pct(o.slip, o.slip < 0.001 ? 2 : 1)} before it lands, all of it fails and nothing changes. The swap can land up to ${pct(o.slip, o.slip < 0.001 ? 2 : 1)} worse than shown. Dollar figures use CoinGecko's token prices.</p>
+      <div class="actions"><button type="button" class="primary" id="open-sign"${signing ? " disabled" : ""}>${signing ? "Prepared again just now: confirm in your wallet" : "Sign and send in your wallet"}</button></div>`;
     $("open-sign").onclick = send;
   }
 
   async function send() {
-    const button = $("open-sign") as HTMLButtonElement, owner = savedWallet();
+    const owner = savedWallet();
     if (!ready || !owner) return;
-    const { o, key } = ready, box = button.closest<HTMLElement>(".actions")!;
-    button.disabled = true;
+    ($("open-sign") as HTMLButtonElement).disabled = true;
+    try {
+      // Prepared again now, so the price has only the wallet's few seconds to run before the transaction lands.
+      ready = await prepare(owner, ready.q, ready.key);
+      paint(ready.o, true);
+    } catch (e) {
+      ($("open-sign") as HTMLButtonElement).disabled = false;
+      $("open-sign").closest(".actions")!.insertAdjacentHTML("beforeend", `<span class="muted" role="status">Not prepared again: ${esc(message(e))}</span>`);
+      return;
+    }
+    const { o, key } = ready, button = $("open-sign") as HTMLButtonElement, box = button.closest<HTMLElement>(".actions")!;
     try {
       let signature: string;
       if (!o.cosigner) signature = await signAndSend(owner, o.transaction);
@@ -121,7 +134,8 @@ export function wireOpen(p: PoolDetail) {
       ready = null;
     } catch (e) {
       button.disabled = false;
-      box.insertAdjacentHTML("beforeend", `<span class="muted" role="status">Not sent: ${esc(message(e))} Prepare it again if a minute has passed.</span>`);
+      button.textContent = "Sign and send in your wallet";
+      box.insertAdjacentHTML("beforeend", `<span class="muted" role="status">Not sent: ${esc(message(e))}</span>`);
     }
   }
 }
