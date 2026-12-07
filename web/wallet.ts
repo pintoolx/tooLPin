@@ -85,7 +85,7 @@ export async function renderWallet(address?: string) {
     <section class="page-head">
       <span class="eyebrow">My positions</span>
       <h1>${esc(short(address))} <span>as an LP.</span></h1>
-      <p>Every LP position this wallet holds on Orca, Raydium and Meteora, valued at today's on-chain price, with what each one earns and risks. Read from Solana; nothing is stored about the wallet unless it posts in a pool's thread. An Orca position can be moved to a new range from here: tooLPin prepares the transaction and the wallet signs it.</p>
+      <p>Every LP position this wallet holds on Orca, Raydium, Byreal, PancakeSwap, Meteora and PumpSwap, valued at today's on-chain price, with what each one earns and risks. Read from Solana; nothing is stored about the wallet unless it posts in a pool's thread. An Orca position can be moved to a new range from here: tooLPin prepares the transaction and the wallet signs it.</p>
       <div class="actions">${mine ? `<button type="button" class="secondary" id="wallet-off">Disconnect</button>` : `<button type="button" class="secondary" id="wallet-keep">Remember this wallet here</button><a href="#/wallet">Use another wallet</a>`}<a href="#/analyst?wallet=${esc(address)}">Ask the analyst about these positions</a></div>
     </section>
     <section class="summary" id="wallet-stats"></section>

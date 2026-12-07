@@ -116,7 +116,7 @@ export async function renderPool(address: string) {
       ${p.flags.map((f) => (f.id === "history" ? `<p class="muted">${esc(f.text)}</p>` : `<div class="notice">${esc(f.text)}</div>`)).join("")}
       ${c.note ? `<div class="notice ${closed ? "" : "info"}">${esc(c.note)}</div>` : ""}
     </section>
-    <nav class="jump" aria-label="On this page">${[["rating", "Rating"], ["stats", "Figures"], ["price-chart", "Price"], ["peers", "Other venues"], ["backtest", "Backtest"], ["forecast", "Forecast"], ["open", "Open a position"]].filter(([id]) => (id !== "rating" && id !== "open") || !closed).map(([id, l]) => `<button type="button" data-jump="${id}">${l}</button>`).join("")}</nav>
+    <nav class="jump" aria-label="On this page">${[["rating", "Rating"], ["stats", "Figures"], ["price-chart", "Price"], ["peers", "Other venues"], ["backtest", "Backtest"], ["forecast", "Forecast"], ["incentives", "Incentives"], ["open", "Open a position"], ["talk", "Talk"]].filter(([id]) => !closed || !["rating", "backtest", "forecast", "incentives", "open"].includes(id)).map(([id, l]) => `<button type="button" data-jump="${id}">${l}</button>`).join("")}</nav>
     ${closed ? "" : `<section class="panel" id="rating"><span class="eyebrow">Rating</span><h2>Is this pool worth an LP's capital?</h2><div id="rating-body"><p class="muted">Working out the rating from 90 days of candles and sampled trades. A pool opened for the first time takes about a minute.</p></div></section>`}
     <section class="summary" id="stats">
       ${stat("Price", sig(p.price), `${esc(p.quote.symbol)} per ${esc(p.base.symbol)}`, "accent")}
@@ -213,7 +213,7 @@ export async function renderPool(address: string) {
   watch.onclick = () => { toggleWatch(p.address); paintWatch(); };
   paintWatch();
   if (!closed) { wireOpen(p); wireIncentives(p.address); }
-  wireTalk(p.address);
+  wireTalk(p.address, closed);
   app.querySelector(".jump")?.addEventListener("click", (e) => { const id = (e.target as HTMLElement).closest<HTMLElement>("[data-jump]")?.dataset.jump; if (id) document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); });
 
   // Same pair elsewhere and hedge venues: slower and optional, so they fill in on their own.

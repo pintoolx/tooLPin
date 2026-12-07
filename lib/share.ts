@@ -29,7 +29,7 @@ async function facts(address: string) {
 // The preview image is drawn in the site's own type and colours. The two weights are static cuts of the site's
 // Space Grotesk (SIL Open Font License), since the renderer does not read variable fonts.
 const ASSETS = new URL("../../web/assets/", import.meta.url);
-const LOGO = `data:image/svg+xml;base64,${readFileSync(new URL("pintoolLogo.svg", ASSETS)).toString("base64")}`;
+const LOGO = `data:image/svg+xml;base64,${readFileSync(new URL("toolpinMark.svg", ASSETS)).toString("base64")}`;
 const FONTS = ["space-grotesk-500.ttf", "space-grotesk-700.ttf"].map((f) => fileURLToPath(new URL(f, ASSETS)));
 /** Each grade's badge, as on the site: fill, then ink. */
 const BADGES: Record<string, [string, string]> = { S: ["#2050f2", "#fff"], A: ["#d6efe0", "#1f7a4d"], B: ["#e1e8fd", "#2050f2"], C: ["#fdf0cf", "#6b4a00"], D: ["#fbdfcf", "#8a3500"], F: ["#f6e4e6", "#d0263a"] };
@@ -46,7 +46,7 @@ export async function shareImage(address: string): Promise<Buffer> {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" font-family="Space Grotesk">
 <rect width="1200" height="630" fill="#e4eaf2"/>
 <rect x="36" y="44" width="1128" height="558" rx="28" fill="#0e0f28"/><rect x="36" y="36" width="1128" height="558" rx="28" fill="#edf1f7" stroke="#0e0f28" stroke-width="3"/>
-<image href="${LOGO}" x="88" y="80" width="257" height="54"/>
+<image href="${LOGO}" x="88" y="80" width="65" height="54"/><text x="166" y="124" font-size="44" font-weight="700" fill="#2050F2" letter-spacing="-0.9">tooLPin</text>
 ${text(1112, 116, 26, 500, "#4c5870", "Solana liquidity pools, rated for LPs", true)}
 ${grade ? `<rect x="88" y="204" width="230" height="230" rx="40" fill="#0e0f28"/>` : ""}<rect x="88" y="196" width="230" height="230" rx="40" fill="${fill}" stroke="#0e0f28" stroke-width="5"${grade ? "" : ' stroke-dasharray="14 10"'}/>
 <text x="203" y="${grade ? 364 : 324}" font-size="${grade ? 150 : 40}" font-weight="700" fill="${ink}" text-anchor="middle">${grade ?? "Not rated"}</text>

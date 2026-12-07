@@ -503,7 +503,7 @@ the tests all load the same compiled module.
 
 Everything in this repository was written from 1 December 2026 for this track. The visual language
 comes from our team's existing site, [lp.pintool.dev](https://lp.pintool.dev/): the colours, type
-and panel styles at the top of `web/style.css`, and the logo and font files in `web/assets`. No
+and panel styles at the top of `web/style.css`, and the logo's mark and font files in `web/assets`. No
 code from that project's data pipeline or backtester is used here. Charts are drawn with
 [Chart.js](https://www.chartjs.org/) 4.4.4 (MIT), vendored in `web/vendor`.
 

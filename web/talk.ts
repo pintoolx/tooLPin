@@ -67,13 +67,13 @@ export const talkPanel = () => `<section class="panel" id="talk"><span class="ey
   <div id="talk-compose"></div><div id="talk-list" class="posts"><p class="muted">Loading posts…</p></div>
   <p><a href="#/talk">Posts from every pool</a></p></section>`;
 
-export async function wireTalk(pool: string) {
+export async function wireTalk(pool: string, closed = false) {
   const here = () => location.hash.startsWith(`#/pool/${pool}`);
   async function paint() {
     let t: Talk;
     try { t = await api<Talk>(`/api/talk?pool=${pool}`); } catch (e) { if (here()) $("talk-list").innerHTML = `<p class="muted">Could not load posts: ${esc(message(e))}</p>`; return; }
     if (!here()) return;
-    $("talk-list").innerHTML = t.posts.map((p) => postHtml(p, t.me, false)).join("") || `<p class="muted">No posts yet. Be the first: LPs in this pool get a stamp that says so.</p>`;
+    $("talk-list").innerHTML = t.posts.map((p) => postHtml(p, t.me, false)).join("") || `<p class="muted">No posts yet.${closed ? "" : " Be the first: LPs in this pool get a stamp that says so."}</p>`;
     compose(t.me);
   }
   function compose(me: TalkMe) {

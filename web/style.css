@@ -66,8 +66,9 @@ body {
   gap: 8px 16px;
   padding: 24px max(48px, calc((100% - 1184px) / 2));
 }
-.logo { display: inline-flex; }
-.logo img { display: block; max-width: 100%; height: auto; }
+.logo { display: inline-flex; align-items: center; gap: 10px; text-decoration: none; }
+.logo img { display: block; height: 40px; width: auto; }
+.wordmark { font-weight: 700; font-size: 30px; line-height: 1; letter-spacing: -0.02em; color: #2050f2; }
 .updated { font-size: 13px; font-weight: 600; color: var(--muted); }
 
 main {
@@ -192,7 +193,8 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 @media (max-width: 560px) {
   .header { padding-block: 16px; }
-  .logo img { width: 135px; }
+  .logo img { height: 30px; }
+  .wordmark { font-size: 23px; }
   .panel { padding: 16px; }
   .panel h2 { font-size: 18px; }
   .chart.tall { height: 440px; }
