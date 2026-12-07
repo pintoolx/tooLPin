@@ -10,6 +10,7 @@ import * as data from "./lib/data.js";
 import { rpc } from "./lib/chain.js";
 import { prepareMove } from "./lib/move.js";
 import { actionGet, actionPost, shareImage, sharePage } from "./lib/share.js";
+import { talk } from "./lib/talk.js";
 
 // This file runs from dist/. Static assets come from web/, compiled browser modules from dist/web/.
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -123,6 +124,11 @@ createServer(async (req, res) => {
       if (typeof transaction !== "string" || !/^[A-Za-z0-9+/=]{100,1700}$/.test(transaction)) throw new HttpError(400, "Send one signed transaction, base64.");
       const signature = await rpc("sendTransaction", [transaction, { encoding: "base64", preflightCommitment: "confirmed" }], 2).catch((e: Error) => { throw new HttpError(400, `The cluster did not take the transaction: ${e.message.slice(0, 300)}`); });
       return send(200, "application/json", JSON.stringify({ signature }));
+    }
+    if (url.pathname === "/api/talk" || url.pathname.startsWith("/api/talk/")) {
+      const r = await talk(req, url.pathname, q, origin, () => body(req));
+      if (r.cookie) res.setHeader("set-cookie", r.cookie);
+      return send(200, "application/json", JSON.stringify(r.json));
     }
     if (req.method !== "GET") return send(405, "text/plain", "Method not allowed");
     const card = url.pathname.match(/^\/og\/([^/]+)\.png$/);

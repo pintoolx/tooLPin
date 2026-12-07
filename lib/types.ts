@@ -123,6 +123,18 @@ export interface Open {
 }
 /** Grades on an earlier day, from the daily snapshot. */
 export interface Before { day: string; grades: Record<string, string | null> }
+/** A thread post's note of its author's position in the pool, read from Solana by the server when it was posted. */
+export type Stamp = { checked: false } | { checked: true; held: false } | { checked: true; held: true; band: string; range: "in" | "out" | "full" };
+export interface Post {
+  id: string; at: number; pool: string; name: string; venue: string; wallet: string;
+  /** Null when hidden, except to a moderator. */
+  text: string | null; stamp: Stamp;
+  /** Why it is hidden, or null. */
+  hidden: string | null;
+  /** Reported by three or more wallets: shown folded until a moderator looks. */
+  collapsed: boolean; grade: string | null; mine: boolean;
+}
+export interface TalkMe { wallet: string | null; admin: boolean; readonly: boolean }
 export interface WalletView { owner: string; positions: WalletPosition[]; /** Positions found but not shown, and why. */ skipped: string[] }
 /**
  * What liquidity at the price earned in fees per dollar it lost to arbitrage, over up to 90 days.

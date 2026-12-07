@@ -519,3 +519,14 @@ button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; filter: no
   #open-out .kv, .move-out .kv { grid-template-columns: minmax(0, 1fr); gap: 0; }
   #open-out .kv dd, .move-out .kv dd { margin-bottom: 8px; text-align: left; }
 }
+
+/* Pool threads */
+.posts { display: flex; flex-direction: column; gap: 12px; margin: 12px 0; }
+.post { padding: 12px 16px; border: 1px solid var(--field-border); border-radius: 12px; background: var(--bg); }
+.post p { margin: 0 0 6px; }
+.post-head { font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.post-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.post-acts { display: flex; gap: 12px; }
+.post-acts button { background: none; border: 0; padding: 0; color: var(--accent); font: 600 13px/1.4 var(--font); cursor: pointer; text-decoration: underline; }
+.talk-form textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--field-border); border-radius: 8px; background: var(--bg); color: var(--ink); font: 500 15px/1.4 var(--font); resize: vertical; }
+.talk-form textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }

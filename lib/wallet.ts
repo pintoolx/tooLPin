@@ -9,6 +9,8 @@ const PUMPSWAP = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
 const CLMM: Record<string, string> = { CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK: "Raydium CLMM", REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2: "Byreal CLMM", HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq: "PancakeSwap v3" };
 // Mint authorities of Raydium LP tokens: CPMM's ["vault_and_lp_mint_auth_seed"] and AMM v4's "amm authority".
 const RAYDIUM_LP: Record<string, string> = { GpMZbSM2GgvTKHJirzeGfMFoaZ8UR2X7F4v8vHTvxFbL: "Raydium CPMM", "5Q544fKrFoe6tsEbD7S8EmxGTJYAKtTVhAW5Q5pge4j1": "Raydium AMM v4" };
+/** The venues whose positions `positions` reads. */
+export const READ_VENUES = new Set([...Object.values(CLMM), ...Object.values(RAYDIUM_LP), "Orca Whirlpool", "Meteora DAMM v2", "Meteora DLMM", "PumpSwap"]);
 const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"];
 const POSITION_V2 = "75b0d4c7f5b485b6"; // DLMM account discriminator; a limit order also has the owner at byte 40
 const Q64 = 2 ** 64;

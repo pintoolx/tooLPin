@@ -60,7 +60,7 @@ export function b58(bytes: Uint8Array) {
  */
 async function withWallet<T>(owner: string, feature: string, transaction: string, use: (sign: any, request: object) => Promise<T>): Promise<T> {
   const able = solanaWallets().filter((w) => w.features[feature]);
-  if (!able.length) throw new Error("No wallet in this browser can sign a Solana transaction.");
+  if (!able.length) throw new Error(`No wallet in this browser can sign ${feature === "solana:signMessage" ? "a message" : "a Solana transaction"}.`);
   for (const silent of [true, false]) for (const w of able) {
     const { accounts } = await w.features["standard:connect"].connect(silent ? { silent: true } : undefined).catch(() => ({ accounts: [] }));
     const account = (accounts ?? []).find((a: { address: string }) => a.address === owner);
@@ -74,6 +74,9 @@ export const signAndSend = (owner: string, transaction: string): Promise<string>
 /** The wallet shows the transaction and signs it without sending: for one that another key still has to sign after it. */
 export const signOnly = (owner: string, transaction: string): Promise<Uint8Array> =>
   withWallet(owner, "solana:signTransaction", transaction, async (f, request) => (await f.signTransaction(request))[0].signedTransaction);
+/** A signature over a text message: proof of holding the key, with no transaction and no fee. Not offered by hardware wallets. */
+export const signText = (owner: string, text: string): Promise<Uint8Array> =>
+  withWallet(owner, "solana:signMessage", "", async (f, r: any) => (await f.signMessage({ account: r.account, message: new TextEncoder().encode(text) }))[0].signature);
 
 export async function renderWallet(address?: string) {
   if (!address) return renderConnect();
@@ -82,7 +85,7 @@ export async function renderWallet(address?: string) {
     <section class="page-head">
       <span class="eyebrow">My positions</span>
       <h1>${esc(short(address))} <span>as an LP.</span></h1>
-      <p>Every LP position this wallet holds on Orca, Raydium and Meteora, valued at today's on-chain price, with what each one earns and risks. Read from Solana; nothing is stored about the wallet. An Orca position can be moved to a new range from here: tooLPin prepares the transaction and the wallet signs it.</p>
+      <p>Every LP position this wallet holds on Orca, Raydium and Meteora, valued at today's on-chain price, with what each one earns and risks. Read from Solana; nothing is stored about the wallet unless it posts in a pool's thread. An Orca position can be moved to a new range from here: tooLPin prepares the transaction and the wallet signs it.</p>
       <div class="actions">${mine ? `<button type="button" class="secondary" id="wallet-off">Disconnect</button>` : `<button type="button" class="secondary" id="wallet-keep">Remember this wallet here</button><a href="#/wallet">Use another wallet</a>`}<a href="#/analyst?wallet=${esc(address)}">Ask the analyst about these positions</a></div>
     </section>
     <section class="summary" id="wallet-stats"></section>

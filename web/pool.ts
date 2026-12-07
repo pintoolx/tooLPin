@@ -4,6 +4,7 @@ import type { CandlesResponse, CompareRow, LiquidityHistory, Peers, PoolDetail, 
 import { compoundsItself, PROTOCOLS } from "../lib/protocols.js";
 import { toggleWatch, watched } from "./home.js";
 import { openPanel, wireOpen } from "./open.js";
+import { talkPanel, wireTalk } from "./talk.js";
 import { badge, ratingPanel, summary } from "./rating.js";
 import { $, api, app, esc, feeCell, flags, message, MODEL, nav, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
 
@@ -200,6 +201,7 @@ export async function renderPool(address: string) {
       <ul class="assume" id="fc-assume"></ul>
     </section>
     ${openPanel(p, venuePage)}`}
+    ${talkPanel()}
     <section class="panel"><details><summary>Last ${p.recent.tape.length} trades</summary><div class="table-wrap"><table><thead><tr><th>Time, UTC</th><th>Side</th><th class="num">Size</th><th class="num">Price</th><th>Signer</th></tr></thead><tbody>
       ${p.recent.tape.map((t) => `<tr><td>${new Date(t.t * 1000).toISOString().slice(11, 19)}</td><td class="${t.side > 0 ? "ok" : "bad"}">${t.side > 0 ? "Buy" : "Sell"}</td><td class="num">${usd(t.usd)}</td><td class="num">${sig(t.price, 6)}</td><td class="mono">${esc(t.from.slice(0, 4))}…${esc(t.from.slice(-4))}</td></tr>`).join("")}</tbody></table></div></details></section>`;
 
@@ -209,6 +211,7 @@ export async function renderPool(address: string) {
   watch.onclick = () => { toggleWatch(p.address); paintWatch(); };
   paintWatch();
   if (!closed) wireOpen(p);
+  wireTalk(p.address);
   app.querySelector(".jump")?.addEventListener("click", (e) => { const id = (e.target as HTMLElement).closest<HTMLElement>("[data-jump]")?.dataset.jump; if (id) document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); });
 
   // Same pair elsewhere and hedge venues: slower and optional, so they fill in on their own.

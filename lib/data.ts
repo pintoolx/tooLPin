@@ -6,10 +6,11 @@ import { chainInfo } from "./chain.js";
 import { backtest, cleanVol, feesPerLoss, gbmInRangeProb, impliedLiquidity, lvrRate, robustVol, smoothed, tidy, unitAmounts, type Candle, type PoolL, type Strategy, type Trade } from "./engine.js";
 import { openable } from "./open.js";
 import { compoundsItself } from "./protocols.js";
+import type { Stamp } from "./types.js";
 import type { CandlesResponse, ChainInfo, CompareRow, Flag, LiquidityHistory, Peers, Perp, Pool, PoolDetail, PoolMarket, PoolRisk, Before, Status, StockAsset, StockPool, StockRef, Tag, Token, TokenHealth, TopPool, VenueSeries, VenueStats, WalletPosition, WalletView } from "./types.js";
 import { busiestTenth, dailyVolume, grade, heldRange, IDLE_YIELD, markout, offPeg, overall, profitMeasure, regrade, type Check, type Dimension } from "./rating.js";
 import { venueStats } from "./venue.js";
-import { positions, type ChainPosition } from "./wallet.js";
+import { positions, READ_VENUES, type ChainPosition } from "./wallet.js";
 
 const NET = "/onchain/networks/solana";
 const DAY = 86400;
@@ -684,6 +685,27 @@ const RANK = "SABCDF";
  * A wallet's LP positions, valued with CoinGecko's token prices, with what each earns and risks at today's volume
  * and the pool's 30-day volatility. Pools without a rating are queued for one.
  */
+/** The pool's current overall grade, where it has been rated. */
+export const gradeOf = (address: string) => riskDone.get(address)?.rating?.overall ?? null;
+
+/**
+ * What a thread post says about its author: the wallet's position in the pool, read from Solana now. A size band,
+ * not the amount. On a venue whose positions tooLPin does not read, or when the read fails, it says it did not check.
+ */
+export async function stamp(owner: string, address: string): Promise<{ name: string; venue: string; stamp: Stamp }> {
+  const json = await cg(`${NET}/pools/multi/${address}?include=base_token,quote_token,dex`, 60);
+  const [p] = await withChain((json.data ?? []).map((d: any) => mapPool(d, index(json))));
+  if (!p) throw new HttpError(404, "CoinGecko does not list this pool.");
+  const venue = p.chain.venue ?? p.dex.name, unchecked = { name: p.name, venue, stamp: { checked: false } as Stamp };
+  if (!READ_VENUES.has(venue)) return unchecked;
+  const { found, skipped } = await positions(owner);
+  const mine = found.filter((f) => f.pool === address).map((f) => value(f, p, null)).filter((v) => v && v.valueUsd >= 0.01);
+  if (!mine.length) return skipped.length ? unchecked : { name: p.name, venue, stamp: { checked: true, held: false } };
+  const usd = mine.reduce((s, v) => s + v!.valueUsd, 0);
+  const band = usd < 100 ? "under $100" : usd < 1000 ? "$100 to $1K" : usd < 10000 ? "$1K to $10K" : "over $10K";
+  return { name: p.name, venue, stamp: { checked: true, held: true, band, range: p.chain.kind === "full" ? "full" : mine.some((v) => v!.inRange) ? "in" : "out" } };
+}
+
 export async function wallet(owner: string): Promise<WalletView> {
   const { found, skipped } = await positions(owner);
   const ids = [...new Set(found.map((f) => f.pool))], pools = new Map<string, Pool>();

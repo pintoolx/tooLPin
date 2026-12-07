@@ -28,6 +28,22 @@ keeps a snapshot of every overview pool's grade and figures (`cache/snapshots/`,
 Market today lists the pools whose grade moved since the last one, and the wallet page notes a move
 for each position's pool.
 
+**Talk.** A thread at the foot of every pool's page, and every pool's posts in one feed (Talk, in the
+header). Posting needs a wallet that signs a short message once: no transaction, no fee. The server
+checks the Ed25519 signature against the text it issued and sets a cookie. Beside each post the
+server prints the author's position in that pool, read from Solana as the post is made:
+- a size band (under $100, $100 to $1K, $1K to $10K, over $10K) and whether it is in range;
+- or "no position in this pool";
+- or "position not checked on this venue", where tooLPin does not read positions (Meteora DAMM v1 among them).
+
+Any wallet may post. The stamp tells talk apart from people with money in the pool. A post is plain
+text up to 500 characters with no links: anything shaped like `name.tld` is refused, after
+look-alike and invisible characters are folded. Each wallet may post once every 30 seconds and 20
+times a day. A post reported by three wallets folds. Moderators (wallets in `TALK_ADMINS`) can
+hide, show and ban, and authors can delete their own posts. Everything is one append-only file of
+JSON lines (`data/talk.jsonl`), which is also the moderation log. Threads opened on 7 December
+2026, and no post was seeded.
+
 **Rating.** Every pool on the overview and every tokenized stock pool is rated in the background
 and again each day; any other pool is rated when its page is opened, and the grade is kept. A pool gets a letter, S (best) to F, for each of four questions an LP asks,
 and one overall. Each grade is worth points (S 5 down to F 0) and the overall grade is read from
@@ -220,6 +236,10 @@ when their page is opened. On a host, keep `cache/` on a persistent volume so a 
 the first run again.
 Responses are cached on disk in `cache/`; closed candle and trade windows are cached for good, so a
 second backtest of the same pool costs no API calls.
+
+Threads keep their posts and the key that signs sign-in cookies in `DATA_DIR` (default `data/`; on a
+host, a persistent volume). `TALK_ADMINS` lists moderator wallets, comma-separated. `TALK=readonly`
+stops new posts and leaves reading on.
 
 ## How Coingecko API is used
 
@@ -441,6 +461,7 @@ lib/chain.ts        Solana pool account decoders, the program registry and progr
 lib/wallet.ts       A wallet's LP positions, read from position accounts and LP tokens
 lib/move.ts         Builds and simulates the transaction that moves an Orca position; signs nothing
 lib/venue.ts        Venue APIs, used only to cross-check
+lib/talk.ts         Pool threads: wallet sign-in, the position stamp, moderation, the append-only file
 lib/data.ts         What the UI asks for, assembled from the three above
 lib/engine.ts       LP maths: positions, backtest, forecast, implied liquidity
 lib/types.ts        Shapes shared by the server and the browser
