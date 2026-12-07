@@ -29,7 +29,7 @@ function show(e: AgentEvent) {
     trace.insertAdjacentHTML("beforeend", `<li class="note">${esc(e.text)}</li>`);
   } else if (e.type === "brief") {
     const { brief, steps } = e;
-    const evidence = (id: string, s: Step) => `<div class="evidence"><h3><span class="chip">${esc(id)}</span> ${esc(s.label)}</h3><dl class="kv">${s.figures.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${s.link ? `<a href="${esc(s.link)}">Open this on the pool page</a>` : ""}</div>`;
+    const evidence = (id: string, s: Step) => `<div class="evidence"><h3><span class="chip">${esc(id)}</span> ${esc(s.label)}</h3><dl class="kv">${s.figures.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${s.link ? `<a href="${esc(s.link)}">${s.link.startsWith("#/wallet") ? "Open the wallet's positions" : "Open this on the pool page"}</a>` : ""}</div>`;
     const removed = `<p class="muted">This passage was removed: it contained a figure that none of its cited results supports.</p>`;
     const card = (x: BriefItem, tag: string) => `<article class="panel pick"><span class="eyebrow">${tag}</span><h2><a href="#/pool/${esc(x.address)}">${esc(x.pool)}</a> <span class="chip">${esc(x.venue)}</span></h2>
       ${x.why ? `<p>${esc(x.why)}</p>` : removed}${x.watch ? `<p class="muted"><strong>What would change this:</strong> ${esc(x.watch)}</p>` : ""}

@@ -86,10 +86,11 @@ export async function renderWallet(address?: string) {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-sign]");
     if (b) send(address, b);
   });
+  const here = () => location.hash.startsWith(`#/wallet/${address}`); // false once the visitor has moved on
   try {
     const v = await api<WalletView>(`/api/wallet/${encodeURIComponent(address)}`);
-    paint(v);
-  } catch (e) { $("wallet-status").textContent = `Could not read this wallet: ${message(e)}`; }
+    if (here()) paint(v);
+  } catch (e) { if (here()) $("wallet-status").textContent = `Could not read this wallet: ${message(e)}`; }
 }
 
 const shown = new Map<string, WalletPosition>(), prepared = new Map<string, Move>();
