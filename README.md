@@ -1,10 +1,14 @@
 # tooLPin
 
-An information platform for liquidity providers on Solana. It screens pools on every Solana DEX
-CoinGecko tracks, shows each pool the way an LP needs to see it, backtests a range position over
-real candles, and forecasts the next days. It covers tokenized stock pools as a first-class case.
+tooLPin helps liquidity providers on Solana choose pools and check the positions they hold. It
+covers every Solana DEX that CoinGecko tracks: it screens and rates pools, backtests a range position
+over real candles, forecasts the next days, and reads a wallet's positions. Tokenized stock pools
+have their own page.
 
-It is information only. Nothing here signs a transaction or moves funds.
+It can also prepare two kinds of transaction: opening a position on ten venues, and moving an Orca
+position. The visitor signs each one in their own wallet; tooLPin never holds an LP's keys or funds.
+The only thing it runs by itself is LP incentives, where its key sets each LP's stake on a sponsor's
+Kamino farm (see Incentives below).
 
 - Live app: https://toolpin-production-a5b4ae2f.up.railway.app
 - Demo video: _to be added before submission_
@@ -36,7 +40,7 @@ server prints the author's position in that pool, read from Solana as the post i
 - or "no position in this pool";
 - or "position not checked on this venue", where tooLPin does not read positions (Meteora DAMM v1 among them).
 
-Any wallet may post. The stamp tells talk apart from people with money in the pool. A post is plain
+Any wallet may post, and the stamp shows readers which authors have money in the pool. A post is plain
 text up to 500 characters with no links: anything shaped like `name.tld` is refused, after
 look-alike and invisible characters are folded. Each wallet may post once every 30 seconds and 20
 times a day. A post reported by three wallets folds. Moderators (wallets in `TALK_ADMINS`) can
@@ -55,19 +59,24 @@ My positions lists what each campaign has paid the wallet with a Claim button; e
 each LP's stake, every measurement round and the accounts to check on Solana, is under Incentives.
 
 **Rating.** Every pool on the overview and every tokenized stock pool is rated in the background
-and again each day; any other pool is rated when its page is opened, and the grade is kept. A pool gets a letter, S (best) to F, for each of four questions an LP asks,
-and one overall. Each grade is worth points (S 5 down to F 0) and the overall grade is read from
-their total: 17 of 20 is S, 14 A, 11 B, 8 C, 5 D. It is never more than two letters above the
-weakest grade, and S only when every grade is A or better: strengths make up for a soft spot, not for a serious one, because a strong yield
-does not pay back a price that leaves every range. Profitability: fees earned per $1 lost to arbitrage, or the 30-day fee yield when that grades
-lower (pegged pairs: fee yield).
-Income stability: how much of the volume came on the busiest tenth of days. Price risk: 90-day
-volatility (pegged pairs: the furthest the price sat from its norm for three hours). Flow quality:
-how much of the LP fee is left once each sampled trade is marked against the price five minutes
-later. Checks (token authorities, holders, TVL sanity, fee source, volume against the
-venue's own figure, and whether the pool is idle: fees under 0.5% a year on its TVL) make the
-grade F when one fails. Every scale is fixed and printed under the
-grade with the figures behind it; pools with under 14 days of history are not rated.
+and again each day. Any other pool is rated when its page is opened, and the grade is kept. A pool
+gets four grades from S (best) to F, and one overall. Each grade is worth points (S 5 down to F 0),
+and the total out of 20 sets the overall grade: S from 17, A 14, B 11, C 8, D 5. The overall grade
+can be at most two letters above the weakest grade, and S needs every grade at A or better, so a
+high yield cannot make up for a price that keeps leaving every range.
+
+- Profitability: fees earned per $1 lost to arbitrage, or the 30-day fee yield when that grades
+  lower (pegged pairs: fee yield).
+- Income stability: how much of the volume came on the busiest tenth of days.
+- Price risk: 90-day volatility (pegged pairs: the furthest the price sat from its norm for three
+  hours).
+- Flow quality: how much of the LP fee is left once each sampled trade is marked against the price
+  five minutes later.
+
+Checks (token authorities, holders, TVL sanity, fee source, volume against the venue's own figure,
+and idle pools with fees under 0.5% a year on TVL) make the grade F when one fails. Every scale is
+fixed and printed under the grade with the figures behind it. Pools with under 14 days of history
+are not rated.
 
 **My positions.** Connect a Solana wallet (any Wallet Standard wallet: Phantom, Solflare,
 Backpack and others) or paste any address to see its LP positions on Orca Whirlpool, Raydium CLMM,
@@ -87,60 +96,62 @@ mix the new range holds, and puts it back around the price. The server builds it
 simulate it, and shows what the simulation did before anything is signed: the new range, the swap,
 what ends up in the position, what is left loose in the wallet, and the cost. A move whose
 simulation fails, or loses more than 1.5% to the swap, is not handed out. The owner signs it in
-their own wallet. tooLPin never holds a wallet's keys or funds, has no program of its own on chain,
-and nothing rebalances by itself. The analyst can be given a wallet too: it then starts from the
+their own wallet. tooLPin never holds the wallet's keys or funds, has no program of its own on
+chain, and never rebalances a position automatically. The analyst can be given a wallet too: it then starts from the
 positions it holds and can replay a position's own range, passive or re-centred on exit. One run
 with a wallet was made on the live site on 2026-12-07 (16 tool calls, 84 seconds, nothing removed
 from the brief); the replay of a position's own range was added after it and is checked by running
 the tool alone against the pool page, not yet by a full run.
 
-**Opening a position.** On a pool page a position can be opened from one token the wallet holds
-(SOL is paid as SOL). One transaction swaps part of it in the pool itself, opens the position, and
-adds the liquidity, sized by the program at the price it sees. As with
-a move, the server builds it, has the cluster simulate it, and shows what the simulation's own
-token transfers did before anything is signed: the range, the swap, what goes into the position,
-what is left loose in the wallet, the cost of the swap, and the rent. An opening whose simulation
-fails, loses more than 1.5% to the swap, or would leave more than a quarter of the amount out of
-the position, is not handed out. It is prepared on the ten venues that hold 641 of the 674 open
-pools the site lists: Orca Whirlpool, Raydium CLMM, Byreal CLMM and PancakeSwap v3 (a range around
-the price), Meteora DLMM (a range of at most 69 bins, so on pools with narrow bins it is narrower
-than asked, and the preview says so), Meteora DAMM v2 (the pool's own range), and Raydium CPMM,
-Raydium AMM v4, PumpSwap and Meteora DAMM v1 (every price, for the pool's LP token; on DAMM v1's
-stable pools the swap's price is measured by simulating a small swap first, since a stable curve's
-price is not the ratio of its reserves). Raydium CLMM and PancakeSwap v3
-size a position from one token, so it is sized to survive the price running against it before it
-lands, by as far as that pool's own one-minute moves over the last day reach in 20 seconds (1.3
-deviations, never under 0.02%), and the narrower the range the more stays in the wallet. The page
-prepares the transaction again when the visitor presses sign, so 20 seconds is the wallet's
-confirmation, not the reading of the preview. Measured on 2026-12-07 on nine pools: dollar pairs
-(band 0.02%) left 2.1% at ±1%, 0.5% at ±5% and 0.2% at ±20%; SOL/USDC, RAY/SOL, a tokenized stock
-and a small token (band 0.11% to 0.13%) left 9% to 18% at ±1%, 2.4% to 3% at ±5% and under 1% at
-±20%. MetaDAO, Jupiter Lend,
-Orca's legacy pools, FluxBeam, Saros DLMM, DeFiTuna and Meteora DLMM Pro link to the venue instead.
-An Orca, Raydium CLMM, Byreal, PancakeSwap or DAMM v2 position is made from a new mint, and that
-mint has to sign once to exist; a Meteora DLMM position sits at an address made from the wallet,
-and the LP-token venues create nothing but a token account, so there the wallet is the only
-signer. The
-one-time key for it is made in the visitor's browser and signs after the wallet, the order wallets
-ask for when a transaction has more than one signer; the signed transaction then goes to the
-cluster through the server, which can neither change it nor sign it. Checked by simulation on
-mainnet on 2026-12-07, nothing signed or sent: 100 openings on about 30 pools, at most four per
-venue, of about $100, $2,000 and $20,000, ranges ±1% to ±20%, paying SOL or a stablecoin.
-Transactions were 627 to 1,206 bytes; the swap cost 0.005% to 1.3% of the amount (the higher end on
-thin, high-fee pools); what stayed loose was 0.14% to 0.26% on Meteora and the LP-token venues,
-0.5% on Orca and Byreal, and 0.9% to 12.6% on Raydium CLMM and PancakeSwap v3 (before the band
-followed each pool's volatility; see above for after); rent and network fee
-came to 0.001 to 0.010 SOL, and 0.042 SOL on Meteora DLMM, whose position account is 8 KB. The
-other attempts in those runs were refused: mostly because the test wallet did not hold the token,
-otherwise for the reasons above. The two Byreal pools with Byreal's dynamic fee on swap through
-`swap_v3_dyn`, which names each token's Pyth price account; on Byreal a wide range can open a part of the
-pool's price range no position has used yet, about 0.0026 SOL each, which the preview says closing does not
-return. Meteora DAMM v1 was added the same day and checked the same way on
-all 19 of its listed pools, $100 and $1,000 each, paying SOL or USDC: 38 of 38 prepared, 845 to 943
-bytes, the swap cost 0.007% to 1.13%, 0.15% to 0.23% stayed loose, and the wallet is the only
-signer. The browser's part was walked with a stand-in wallet, one venue
-signed by the wallet alone and one with the page's key: the page's signature verifies. No opening
-has been signed and sent by us.
+**Opening a position.** On a pool page, a position can be opened from one token the wallet holds
+(SOL is paid as SOL). One transaction swaps part of it in the pool, opens the position and adds the
+liquidity, sized by the program at the price it sees. As with a move, the server builds the
+transaction, has the cluster simulate it, and shows what the simulation's own token transfers did
+before anything is signed: the range, the swap, what goes into the position, what is left in the
+wallet, the swap cost and the rent. An opening is not offered if its simulation fails, loses more
+than 1.5% to the swap, or would leave more than a quarter of the amount outside the position.
+
+- **Venues.** Ten venues, which hold 641 of the 674 open pools the site lists:
+  - Orca Whirlpool, Raydium CLMM, Byreal CLMM and PancakeSwap v3: a range around the price.
+  - Meteora DLMM: a range of at most 69 bins. On pools with narrow bins the range is narrower than
+    asked, and the preview says so.
+  - Meteora DAMM v2: the pool's own range.
+  - Raydium CPMM, Raydium AMM v4, PumpSwap and Meteora DAMM v1: every price, for the pool's LP
+    token. On DAMM v1's stable pools the swap price is measured by simulating a small swap first,
+    because a stable curve's price is not the ratio of its reserves.
+  - MetaDAO, Jupiter Lend, Orca's legacy pools, FluxBeam, Saros DLMM, DeFiTuna and Meteora DLMM Pro
+    link to the venue instead.
+- **Sizing on Raydium CLMM and PancakeSwap v3.** These programs size a position from one token, so
+  tooLPin sizes it to survive the price moving against it before it lands: as far as the pool's own
+  one-minute moves over the last day reach in 20 seconds (1.3 standard deviations, never under
+  0.02%). The narrower the range, the more stays in the wallet. The page prepares the transaction
+  again when the visitor presses sign, so the 20 seconds only need to cover the wallet's
+  confirmation. Measured on 2026-12-07 on nine pools: dollar pairs (band 0.02%) left 2.1% at ±1%,
+  0.5% at ±5% and 0.2% at ±20%; SOL/USDC, RAY/SOL, a tokenized stock and a small token (band 0.11% to
+  0.13%) left 9% to 18% at ±1%, 2.4% to 3% at ±5% and under 1% at ±20%.
+- **Signers.** An Orca, Raydium CLMM, Byreal, PancakeSwap or DAMM v2 position is made from a new
+  mint, which has to sign once. That one-time key is made in the visitor's browser and signs after
+  the wallet, the order wallets expect when a transaction has more than one signer. A Meteora DLMM
+  position sits at an address derived from the wallet, and the LP-token venues create only a token
+  account, so there the wallet is the only signer. The signed transaction goes to the cluster
+  through the server, which can neither change it nor sign it.
+- **Byreal.** The two Byreal pools with Byreal's dynamic fee swap through `swap_v3_dyn`, which names
+  each token's Pyth price account. A wide range on Byreal can open a part of the pool's price range
+  no position has used yet, at about 0.0026 SOL each, which closing does not return; the preview
+  says so.
+- **Checks.** Simulated on mainnet on 2026-12-07, nothing signed or sent: 100 openings on about 30
+  pools, at most four per venue, of about $100, $2,000 and $20,000, ranges ±1% to ±20%, paying SOL
+  or a stablecoin. Transactions were 627 to 1,206 bytes. The swap cost 0.005% to 1.3% of the
+  amount, the higher end on thin, high-fee pools. What stayed in the wallet was 0.14% to 0.26% on
+  Meteora and the LP-token venues, 0.5% on Orca and Byreal, and 0.9% to 12.6% on Raydium CLMM and
+  PancakeSwap v3 (before the sizing band followed each pool's volatility; see above). Rent and
+  network fee came to 0.001 to 0.010 SOL, and 0.042 SOL on Meteora DLMM, whose position account is
+  8 KB. The other attempts in those runs were refused, mostly because the test wallet did not hold
+  the token, otherwise for the reasons above. Meteora DAMM v1 was added the same day and checked on
+  all 19 of its listed pools, $100 and $1,000 each, paying SOL or USDC: 38 of 38 prepared, 845 to
+  943 bytes, swap cost 0.007% to 1.13%, 0.15% to 0.23% left in the wallet. The browser's part was
+  tested with a stand-in wallet, on one venue signed by the wallet alone and on one with the page's
+  key, and the page's signature verifies. No opening has been signed and sent by us.
 
 **Sharing a pool.** "Copy a link to this pool" gives a link (`/p/<pool>?amount=...&pay=...&width=...`)
 whose preview in a chat or a feed carries an image drawn for that pool when it is asked for (its
@@ -158,7 +169,7 @@ Action that sends no key of its own gets the transaction with the mint's signatu
 the server makes that key, signs once and drops it, and the key controls nothing once the mint
 exists.
 
-**Protocols.** Where LPs are paid, venue by venue, with Raydium and Meteora opening into their
+**Protocols.** LP fees venue by venue, with Raydium and Meteora split into their
 products: pools, TVL, volume, LP fees, the cut of the fee LPs keep as read on chain, fee yield,
 fees per $1 lost and the spread of ratings. Thirty days of volume per venue from CoinGecko's
 exchange data. A table of how each venue pays its LPs (share of the fee, variable fees, whether
@@ -173,15 +184,14 @@ tier and the share of fees that reaches LPs, read from the pool's account on Sol
 **Pool page.** Price and volume, buy and sell flow, how concentrated recent flow is among a few
 signers, token health (holders, top-10 share, mint and freeze authority), and pool depth from
 independent sources. A cross-check table puts CoinGecko's volume and our modelled LP fees next to
-the venue's own figures. Two more panels answer what an LP asks next: where else the same pair can
-be LPed (fee tier, TVL, volume and fee APR on every venue), and which perpetuals could hedge the
-position, with their funding rates. The page links to the pool on its venue (Orca, Raydium, Meteora
+the venue's own figures. Two more panels show where else the same pair can be LPed (fee tier, TVL,
+volume and fee APR on every venue) and which perpetuals could hedge the position, with their
+funding rates. The page links to the pool on its venue (Orca, Raydium, Meteora
 and PancakeSwap, each link form checked in a browser) and on Solscan, and a pool can be put on the
 watchlist from here.
 
-The page lists the same pair on other venues with each one's deal, and "Run this position on every
-venue" replays the backtest form's position on up to six of them, each with its own candles,
-liquidity and fee. Rewards the venue pays on top of fees are shown separately, from its own API.
+In the other-venues panel, "Run this position on every venue" replays the backtest form's position
+on up to six of them, each with its own candles, liquidity and fee. Rewards the venue pays on top of fees are shown separately, from its own API.
 
 **Backtest.** A range position replayed over CoinGecko candles: fees, impermanent loss, net
 result against simply holding, time in range, drawdown. Every assumption is printed under the
@@ -202,15 +212,15 @@ they do there; an opening cost can be entered and is taken off the result.
 range, when the range is likely to be left, the spread of outcomes against holding, and the fee
 APR needed to break even against arbitrage losses.
 
-**Analyst (optional).** State a goal (deposit, horizon, assets, risk appetite) and an AI analyst
-plans its own way through the tools above: it screens pools, reads their facts, backtests ranges
-and strategies, checks whether a result survives days it was not picked on, and runs forecasts.
-Each step shows as it happens. The brief it hands in cites the results it rests on, and every
-figure on the page is printed from those results by tooLPin's code: the model writes the reasoning
-and chooses what to run, never a number. Wording that carries a number no cited result contains is
-removed before display. Each result links to the pool page with the same settings, and the last
-finished brief is kept in the browser, so a reload does not lose a run. It needs an
-Anthropic API key; without one the rest of the app works unchanged.
+**Analyst (optional).** The visitor states a goal (deposit, horizon, assets, risk appetite), and an
+AI analyst decides which of the tools above to run and in what order. It screens pools, reads their
+data, backtests ranges and strategies, re-tests a good result on days it did not use to pick it, and
+runs forecasts. Each step shows as it happens. The brief cites the results it relies on, and every
+number on the page is printed from those results by tooLPin's code; the model chooses what to run
+and writes the text. Any sentence with a number that no cited result contains is removed before
+display. Each result links to the pool page with the same settings, and the last finished brief is
+kept in the browser, so a reload does not lose a run. It needs an Anthropic API key; without one the
+rest of the app works unchanged.
 
 **Tokenized stocks.** Stocks, ETFs and commodities with LP-able Solana pools, each priced against a
 perpetual's index: premium per pool, hedge funding, and how the pool behaves while the stock market
@@ -288,9 +298,6 @@ Two things are derived from CoinGecko data rather than read from it:
 - **Stock sessions.** Hourly candles are grouped into the New York regular session, extended hours,
   overnight and weekend, to show when a stock pool trades and how far it gaps.
 
-The research behind these choices, including what each endpoint returns on Solana and where it
-falls short, is in [docs/coingecko-research.md](docs/coingecko-research.md) (Traditional Chinese).
-
 ## How Solana is used
 
 Every pool in the app is a Solana DEX pool, and the app reads Solana directly for what market data
@@ -345,7 +352,7 @@ cannot say:
   `reward_user_once` (a delegate's manual payout) is refused at registration. The delegate key
   cannot move the reward; the sponsor stays the farm's admin and can replace the key.
 
-## Are the numbers right?
+## Checking the numbers
 
 Checks run on 2026-12-05, all reproducible:
 
@@ -359,11 +366,10 @@ Checks run on 2026-12-05, all reproducible:
 | Modelled LP fees against Meteora's reported LP fees, DAMM v2 | Within 2% on 3 pools |
 | Move transaction for an Orca position, simulated on mainnet on 2026-12-07 | 28 of 28 prepared for 4 real SOL/USDC positions worth $244 to $67,752 (one in range, one above the price, two below) at their own width and at ±0.5% to ±30%: 1,026 to 1,139 of the 1,232 bytes a transaction may be, swap cost 0.007% to 0.073% of the position, 0.2% to 0.6% of the value left loose in the wallet |
 
-One row of that table is a pass for the whole chain of inputs at once: the fee-growth counter is
-the venue's own record of fees per unit of liquidity, so matching it means the volume, the fee
-tier, the LP share and the liquidity figure are all right together.
+The fee-growth rows test all the inputs together. The counter is the venue's own record of fees
+per unit of liquidity, so a match means volume, fee tier, LP share and liquidity are all right.
 
-Where the plain model is known to be off, the app corrects it and says so:
+Where the simple model is known to be wrong, the app corrects it and says so:
 
 - **Meteora DLMM** charges a variable fee on top of the base fee. Meteora's own lifetime figures
   put LP income at 1.13x to 1.21x the base fee on three pools, and at 1.5x to 2.1x on a volatile
@@ -442,7 +448,7 @@ a week:
   together. The window's average trend is removed, so the forecast has no view on direction.
 - **Fees per $1 of arbitrage loss.** Over the last 90 days, fee income per unit of liquidity
   divided by loss-versus-rebalancing per unit of liquidity (squared return x square root of price / 4).
-  Below $1, LPs at the price were not paid for the risk they carried.
+  Below $1, fees did not cover what arbitrage took from LPs at the price.
 
 The maths is in [lib/engine.ts](lib/engine.ts), with no dependencies. The browser, the server and
 the tests all load the same compiled module.
@@ -456,8 +462,8 @@ the tests all load the same compiled module.
   fails. We hold no position to move, so no move has been signed and sent by us: the transactions
   were checked by simulation on mainnet, and the signing step with a stand-in wallet that records
   the bytes it is handed.
-- Positions are not moved unattended. That needs custody or a delegated key held to limits by a
-  program, the route Arcadia takes on EVM. That is not built.
+- Positions are never moved automatically. That would need custody, or a delegated key limited by
+  a program (Arcadia's approach on EVM), and neither is built.
 - No incentive campaign has run with real money yet: we hold no funded wallet. The flow was checked
   on Kamino's deployed program in LiteSVM, and in the browser against it with a test wallet.
 - Incentive stakes are measured every 10 minutes, so liquidity that comes and goes between rounds is
@@ -467,8 +473,8 @@ the tests all load the same compiled module.
   for them lasts; LPs beyond that earn nothing, and the campaign page says how many.
 - The entry swap is not charged. Rebalancing happens at candle closes, so a 5-minute candle is the
   finest reaction time, and the forecast is for a passive position only.
-- Suggested strategies come from 70 fixed setups over one period of one pool. The unseen third is a
-  check against fitting the past, not a guarantee.
+- Suggested strategies come from 70 fixed setups over one period of one pool. Testing on the unseen
+  third guards against fitting the past, but it does not guarantee future results.
 - Meteora DLMM is modelled as a uniform range. Curve and bid-ask shapes are not modelled.
 - Cleaning the candles also removes a real spike that returns within three candles on ordinary
   volume, and cuts a real wick to the band. Dollar values use CoinGecko's dollar price for each
@@ -482,7 +488,7 @@ the tests all load the same compiled module.
   pool trades too rarely to sample past liquidity, today's liquidity is held through the period and
   the page says so.
 - A rating is an opinion formed from the last 90 days, not advice or a forecast. Its cut-offs are
-  judgements, printed with every grade. Grades are spread on purpose: of the 621 listed pools graded on 2026-12-07,
+  judgements, printed with every grade. Grades are deliberately spread: of the 621 listed pools graded on 2026-12-07,
   3 were S, 29 A, 84 B, 135 C, 124 D and 246 F, after a quarter in which prices fell sharply.
   Most F grades are idle pools in the long tail: 156 of them traded under $10,000 that day, and
   104 failed a check, 100 of them for fees under 0.5% a year on their TVL. Another
@@ -498,6 +504,8 @@ the tests all load the same compiled module.
   hour, and reopening a result on the pool page can differ slightly as new candles arrive.
 - CoinGecko's pool history on Solana starts on 2026-04-30 for the largest pools; affected pools are flagged.
 - A stock's reference price is a perpetual's index, not the exchange close. Sessions ignore market holidays.
+  A token that trades at more than twice or under half its reference (a split the token did not
+  follow, or a different unit) gets no premium.
 - A forecast assumes the next days resemble the last 90 in volatility and volume. It is not a prediction of price.
 
 ## Built during the hackathon
@@ -519,17 +527,19 @@ lib/cg.ts           CoinGecko client: disk cache, request de-duplication, backof
 lib/chain.ts        Solana pool account decoders, the program registry and program addresses
 lib/wallet.ts       A wallet's LP positions, read from position accounts and LP tokens
 lib/move.ts         Builds and simulates the transaction that moves an Orca position; signs nothing
+lib/open.ts         Builds and simulates the transaction that opens a position on ten venues; never signs for the wallet
+lib/share.ts        The preview image drawn for a shared pool link
 lib/venue.ts        Venue APIs, used only to cross-check
 lib/talk.ts         Pool threads: wallet sign-in, the position stamp, moderation, the append-only file
 lib/shares.ts       Each owner's share of a pool's liquidity at the price, checked against the pool's own total
 lib/incentives.ts   LP incentives on Kamino farms: the sponsor's transactions, the rounds that set stakes, claims
-lib/data.ts         What the UI asks for, assembled from the three above
+lib/data.ts         What the UI asks for, assembled from the modules above
 lib/engine.ts       LP maths: positions, backtest, forecast, implied liquidity
 lib/types.ts        Shapes shared by the server and the browser
 web/                The UI: HTML, CSS and TypeScript modules, no framework and no bundler
 scripts/validate.ts Model against on-chain fee growth
 scripts/incentives-check.mjs  A whole incentive campaign on Kamino's deployed program, in LiteSVM
-test/               Unit tests for the engine
+test/               Unit tests: LP maths, decoders, rating, the analyst's checks, threads, incentives
 dist/               Compiler output (not committed)
 ```
 
