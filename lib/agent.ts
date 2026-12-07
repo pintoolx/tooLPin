@@ -163,8 +163,8 @@ const TOOLS: Record<string, Tool> = {
       return {
         label: `Backtest: ${m.pool.name} on ${venueOf(m.pool)}, ${rangeText(i)}, ${n} days, ${rule}${byPool ? ", fees compound in the pool" : compound ? ", fees reinvested" : ""}`,
         summary: `${signed((b.netVsHodlUsd / d) * 100)} against holding`,
-        figures: [["Net vs holding", `${usd(b.netVsHodlUsd)} (${signed((b.netVsHodlUsd / d) * 100)} of deposit)`], ["Fees earned", `${usd(b.feesUsd)} (${pct(b.feeApr * 100, 0)} yearly rate)`], [b.rebalances ? "Divergence loss" : "Impermanent loss", usd(b.ilUsd)],
-          ["Net result in USD", `${usd(b.netPnlUsd)} (${signed((b.netPnlUsd / d) * 100)})`], ["Time in range", pct(b.timeInRange * 100, 0)], ["Max drawdown", pct(b.maxDrawdown * 100, 1)],
+        figures: [["Net vs holding", `${usd(b.netVsHodlUsd)} (${signed((b.netVsHodlUsd / d) * 100)} of deposit)`], ["Fees earned", `${usd(b.feesUsd)} (${pct(b.feeApr * 100, 0)} APR on deposit)`], [b.rebalances ? "Divergence loss" : "Impermanent loss", usd(b.ilUsd)],
+          ["Net P&L in USD", `${usd(b.netPnlUsd)} (${signed((b.netPnlUsd / d) * 100)} of deposit)`], ["Time in range", pct(b.timeInRange * 100, 0)], ["Max drawdown", pct(b.maxDrawdown * 100, 1)],
           ...(byPool || (trigger === "never" && !compound) ? [] : [["Rebalances and costs", `${b.rebalances} rebalances, ${b.reinvestments} reinvestments, ${usd(b.costsUsd)}`] as [string, string]])],
         link: `#/pool/${a}?${q}`,
         output: {
