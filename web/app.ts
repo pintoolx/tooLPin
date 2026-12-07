@@ -6,6 +6,7 @@ import { renderStart } from "./start.js";
 import { renderMethod } from "./method.js";
 import { renderPool } from "./pool.js";
 import { renderTalk } from "./talk.js";
+import { renderIncentive, renderIncentives } from "./incentives.js";
 import { paintButton, renderWallet } from "./wallet.js";
 import type { Pool, PoolRisk, StockAsset } from "../lib/types.js";
 import { ratingCell } from "./rating.js";
@@ -139,7 +140,7 @@ async function renderStocks() {
 }
 
 const HOME_TITLE = document.title;
-const TITLES: Record<string, string> = { market: "Market today", pools: "All pools", stocks: "Tokenized stocks", protocols: "Protocols", analyst: "Analyst", talk: "Talk", wallet: "My positions", method: "How the numbers are checked", pool: "Pool" };
+const TITLES: Record<string, string> = { market: "Market today", pools: "All pools", stocks: "Tokenized stocks", protocols: "Protocols", analyst: "Analyst", talk: "Talk", incentives: "Incentives", incentive: "Incentive", wallet: "My positions", method: "How the numbers are checked", pool: "Pool" };
 
 // Back and forward return to where the visitor had scrolled; a new page starts at the top. A history entry this page
 // has shown before carries a key in history.state, which is how a return is told from a first visit.
@@ -176,6 +177,8 @@ function route() {
   else if (view === "pools") renderPools();
   else if (view === "analyst") renderAnalyst();
   else if (view === "talk") renderTalk();
+  else if (view === "incentives") renderIncentives();
+  else if (view === "incentive" && arg) renderIncentive(arg);
   else if (view === "protocols") renderProtocols();
   else if (view === "market") renderHome();
   else if (view === "method") renderMethod();

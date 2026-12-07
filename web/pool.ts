@@ -5,6 +5,7 @@ import { compoundsItself, PROTOCOLS } from "../lib/protocols.js";
 import { toggleWatch, watched } from "./home.js";
 import { openPanel, wireOpen } from "./open.js";
 import { talkPanel, wireTalk } from "./talk.js";
+import { incentivePanel, wireIncentives } from "./incentives.js";
 import { badge, ratingPanel, summary } from "./rating.js";
 import { $, api, app, esc, feeCell, flags, message, MODEL, nav, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
 
@@ -200,6 +201,7 @@ export async function renderPool(address: string) {
       <div class="chart tall" id="fc-chart-wrap" hidden><canvas id="fc-chart"></canvas></div>
       <ul class="assume" id="fc-assume"></ul>
     </section>
+    ${incentivePanel()}
     ${openPanel(p, venuePage)}`}
     ${talkPanel()}
     <section class="panel"><details><summary>Last ${p.recent.tape.length} trades</summary><div class="table-wrap"><table><thead><tr><th>Time, UTC</th><th>Side</th><th class="num">Size</th><th class="num">Price</th><th>Signer</th></tr></thead><tbody>
@@ -210,7 +212,7 @@ export async function renderPool(address: string) {
   const paintWatch = () => { const on = watched().has(p.address); watch.setAttribute("aria-pressed", String(on)); watch.textContent = on ? "Watching" : "Watch"; };
   watch.onclick = () => { toggleWatch(p.address); paintWatch(); };
   paintWatch();
-  if (!closed) wireOpen(p);
+  if (!closed) { wireOpen(p); wireIncentives(p.address); }
   wireTalk(p.address);
   app.querySelector(".jump")?.addEventListener("click", (e) => { const id = (e.target as HTMLElement).closest<HTMLElement>("[data-jump]")?.dataset.jump; if (id) document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); });
 

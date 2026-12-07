@@ -6,13 +6,15 @@
     "build": "tsc",
     "start": "tsc && node --env-file-if-exists=.env dist/server.js",
     "test": "tsc && node --test \"dist/test/**/*.test.js\"",
-    "validate": "tsc && node --env-file=.env dist/scripts/validate.js"
+    "validate": "tsc && node --env-file=.env dist/scripts/validate.js",
+    "check:incentives": "tsc && node scripts/incentives-check.mjs"
   },
   "engines": {
     "node": ">=22.9"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
+    "litesvm": "^1.6.3",
     "typescript": "^7.0.2"
   },
   "dependencies": {

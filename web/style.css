@@ -530,3 +530,6 @@ button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; filter: no
 .post-acts button { background: none; border: 0; padding: 0; color: var(--accent); font: 600 13px/1.4 var(--font); cursor: pointer; text-decoration: underline; }
 .talk-form textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--field-border); border-radius: 8px; background: var(--bg); color: var(--ink); font: 500 15px/1.4 var(--font); resize: vertical; }
 .talk-form textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+.inc + .inc { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 12px; }
+tr.mine td { font-weight: 600; }
+.summary + .actions { margin-top: 16px; }

@@ -44,6 +44,15 @@ hide, show and ban, and authors can delete their own posts. Everything is one ap
 JSON lines (`data/talk.jsonl`), which is also the moderation log. Threads opened on 7 December
 2026, and no post was seeded.
 
+**Incentives.** A sponsor, often a token's team, can put up a reward for any pool on a venue whose
+positions tooLPin measures. The reward streams by the second, for as long as the sponsor sets (a
+week by default), to every LP in the pool in proportion to their liquidity at the price. LPs need
+not know about tooLPin: each one's share builds up in the farm, and they claim it (or anyone
+presses "Claim for every LP") straight into their own wallet. The sponsor can leave addresses out,
+such as its own liquidity, and can stop the stream and take back what is not yet released at any
+time. The pool page shows a running campaign above "Open a position"; every campaign, with each
+LP's stake, every measurement round and the accounts to check on Solana, is under Incentives.
+
 **Rating.** Every pool on the overview and every tokenized stock pool is rated in the background
 and again each day; any other pool is rated when its page is opened, and the grade is kept. A pool gets a letter, S (best) to F, for each of four questions an LP asks,
 and one overall. Each grade is worth points (S 5 down to F 0) and the overall grade is read from
@@ -223,6 +232,7 @@ cp .env.example .env      # then put your CoinGecko Pro API key in .env (ANTHROP
 npm start                 # compiles to dist/, then serves http://localhost:8787
 npm test                  # unit tests for the LP maths
 npm run validate          # checks the fee model against the chain, takes about 8 minutes
+npm run check:incentives  # runs a whole incentive campaign on Kamino's deployed program, locally, about 2 minutes
 ```
 
 Keys stay on the server. The browser only ever talks to this server's `/api/*` routes.
@@ -240,6 +250,11 @@ second backtest of the same pool costs no API calls.
 Threads keep their posts and the key that signs sign-in cookies in `DATA_DIR` (default `data/`; on a
 host, a persistent volume). `TALK_ADMINS` lists moderator wallets, comma-separated. `TALK=readonly`
 stops new posts and leaves reading on.
+
+Incentives need `INCENTIVE_KEY`, the base58 secret key tooLPin sets stakes with. It holds no
+reward, only each sponsor's SOL for entry rent and fees, counted per campaign. Campaigns are kept in
+`DATA_DIR/incentives.json` and every round in `DATA_DIR/incentives.jsonl`. `INCENTIVES=off` stops
+the rounds.
 
 ## How Coingecko API is used
 
@@ -312,6 +327,22 @@ cannot say:
   simulated swap met.
 - **Validation.** `scripts/validate.ts` reads each pool's fee-growth counter twice and compares the
   true LP fee income in between with what the model predicts from CoinGecko trades.
+- **LP incentives.** Campaigns run on Kamino's farms program
+  (`FarmsPZpWu9i7Kky8tPN37rs2TpmMrAZrC7S7vJa91Hr`; audited by OtterSec and Offside Labs; upgrades
+  need 5 of 10 signers and wait a day) in its delegated mode. The sponsor signs two transactions:
+  the first makes a global config of its own and the farm, names tooLPin's key as the farm's
+  delegate and opens harvesting to anyone; the second adds the reward, deposits it, sets a
+  three-point curve (nothing, the rate from start to end, nothing), sends the SOL for LP entries'
+  rent and tooLPin's fees to tooLPin's key, and carries a memo naming the pool and the addresses
+  left out. The server reads the campaign back from that transaction. Every 10 minutes
+  `lib/shares.ts` measures who holds the pool's liquidity at the price. A reading is used only
+  when the positions found add up to the pool's own total and the price did not move while reading;
+  otherwise it is read again, up to three times. Addresses no one can sign for (off the ed25519
+  curve: vaults, lockers) are left out, because no one could claim for them. tooLPin's key then
+  sets each LP's stake with `set_stake_delegated`, making an entry for a new LP first. The farm
+  splits the stream by stake. A harvest can only pay the LP's own associated token account, and
+  `reward_user_once` (a delegate's manual payout) is refused at registration. The delegate key
+  cannot move the reward; the sponsor stays the farm's admin and can replace the key.
 
 ## Are the numbers right?
 
@@ -338,6 +369,26 @@ Where the plain model is known to be off, the app corrects it and says so:
   day. The backtest and forecast start from the pool's lifetime ratio as an editable fee multiplier.
 - **Meteora DAMM v2 fee schedules** and **Meteora DLMM Pro** fees are not decoded on chain; the
   pool page takes the current fee from Meteora's API and marks it as such.
+
+### Incentive check
+
+`npm run check:incentives` loads Kamino's farms program as deployed on mainnet into LiteSVM, a local
+Solana runtime, and runs a campaign on a real pool's measured LPs through `lib/incentives.ts`. A
+browser test then repeated create, round, claim for every LP and stop through the site with a test
+wallet, with signatures checked. Results on 7 December 2026, Meteora DLMM wXMR/SOL, 700 tokens over
+a week:
+
+| Check | Result |
+|---|---|
+| Each stake's share against the measured share | largest gap 0.0001 percentage points |
+| Released after one day | 99,999,999 of a planned 100,000,000 units |
+| Released and sitting in LPs' entries | equal, to within 1 unit per LP |
+| Each LP's earnings against its share | within 0.07% (rounding on the smallest shares) |
+| Claim for every LP | each LP's own token account holds exactly what its entry earned |
+| Stop at day 3 | the 395,833,335 units not yet released went back to the sponsor |
+| Every unit of the 700,000,000 | to LPs, back to the sponsor, or 8 to 9 units of rounding dust left in the farm |
+| Entries' rent | back to the sponsor when the entries closed |
+| Sponsor replaces the delegate | tooLPin's next round stops and says so |
 
 ## How the results are calculated
 
@@ -404,8 +455,15 @@ the tests all load the same compiled module.
   fails. We hold no position to move, so no move has been signed and sent by us: the transactions
   were checked by simulation on mainnet, and the signing step with a stand-in wallet that records
   the bytes it is handed.
-- Nothing is automated. Moving positions unattended needs custody or a delegated key held to
-  limits by a program, the route Arcadia takes on EVM. That is not built.
+- Positions are not moved unattended. That needs custody or a delegated key held to limits by a
+  program, the route Arcadia takes on EVM. That is not built.
+- No incentive campaign has run with real money yet: we hold no funded wallet. The flow was checked
+  on Kamino's deployed program in LiteSVM, and in the browser against it with a test wallet.
+- Incentive stakes are measured every 10 minutes, so liquidity that comes and goes between rounds is
+  not counted, and liquidity there at a round counts until the next. Wallets that hold a position
+  NFT are found once per position and kept a day; on a pool with hundreds of in-range NFT positions
+  the first round takes minutes on the public RPC. A campaign pays entries only while the SOL sent
+  for them lasts; LPs beyond that earn nothing, and the campaign page says how many.
 - The entry swap is not charged. Rebalancing happens at candle closes, so a 5-minute candle is the
   finest reaction time, and the forecast is for a passive position only.
 - Suggested strategies come from 70 fixed setups over one period of one pool. The unseen third is a
@@ -463,11 +521,13 @@ lib/move.ts         Builds and simulates the transaction that moves an Orca posi
 lib/venue.ts        Venue APIs, used only to cross-check
 lib/talk.ts         Pool threads: wallet sign-in, the position stamp, moderation, the append-only file
 lib/shares.ts       Each owner's share of a pool's liquidity at the price, checked against the pool's own total
+lib/incentives.ts   LP incentives on Kamino farms: the sponsor's transactions, the rounds that set stakes, claims
 lib/data.ts         What the UI asks for, assembled from the three above
 lib/engine.ts       LP maths: positions, backtest, forecast, implied liquidity
 lib/types.ts        Shapes shared by the server and the browser
 web/                The UI: HTML, CSS and TypeScript modules, no framework and no bundler
 scripts/validate.ts Model against on-chain fee growth
+scripts/incentives-check.mjs  A whole incentive campaign on Kamino's deployed program, in LiteSVM
 test/               Unit tests for the engine
 dist/               Compiler output (not committed)
 ```

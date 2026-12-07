@@ -11,6 +11,7 @@ import { rpc } from "./lib/chain.js";
 import { prepareMove } from "./lib/move.js";
 import { actionGet, actionPost, shareImage, sharePage } from "./lib/share.js";
 import { talk } from "./lib/talk.js";
+import * as inc from "./lib/incentives.js";
 
 // This file runs from dist/. Static assets come from web/, compiled browser modules from dist/web/.
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -130,6 +131,28 @@ createServer(async (req, res) => {
       if (r.cookie) res.setHeader("set-cookie", r.cookie);
       return send(200, "application/json", JSON.stringify(r.json));
     }
+    // LP incentives. The POST routes only prepare transactions for the visitor's wallet to sign, or read a new campaign
+    // from Solana: none of them moves anything by itself.
+    const camp = url.pathname.match(/^\/api\/incentives(?:\/([^/]+))?(?:\/([a-z-]+))?$/);
+    if (camp) {
+      const [, id, act] = camp, json = (v: unknown) => send(200, "application/json", JSON.stringify(v));
+      if (req.method === "GET" && !id) return json(await inc.list(q.pool, q.owner));
+      if (req.method === "GET" && id === "quote") return json(await inc.quote(q.pool, q.mint, Number(q.days)));
+      if (req.method === "GET" && id && !act) { if (!data.isAddress(id)) throw new HttpError(400, "Not a Solana address."); return json(await inc.detail(id)); }
+      if (req.method === "POST") {
+        const b = await body(req), s = (k: string) => String(b[k] ?? "");
+        if (id === "farm") return json(await inc.prepareFarm(s("sponsor"), s("farm"), s("config")));
+        if (id === "reward") return json(await inc.prepareReward(s("sponsor"), s("farm"), b as unknown as inc.Plan));
+        if (id && data.isAddress(id)) {
+          if (act === "register") return json(await inc.register(id));
+          if (act === "claim" && data.isAddress(b.owner)) return json(await inc.claim(id, b.owner));
+          if (act === "claim-all" && data.isAddress(b.payer)) return json(await inc.claimAll(id, b.payer));
+          if (act === "stop" && data.isAddress(b.owner)) return json(await inc.stop(id, b.owner));
+          if (act === "delegate" && data.isAddress(b.owner)) return json(await inc.replaceDelegate(id, b.owner, s("to")));
+        }
+      }
+      throw new HttpError(400, "Not an incentive request this server knows.");
+    }
     if (req.method !== "GET") return send(405, "text/plain", "Method not allowed");
     const card = url.pathname.match(/^\/og\/([^/]+)\.png$/);
     if (card) {
@@ -163,3 +186,6 @@ createServer(async (req, res) => {
     send(status, "application/json", JSON.stringify({ error: e.message, ...(open ? { message: e.message } : {}) }));
   }
 }).listen(Number(process.env.PORT) || 8787, () => console.log(`http://localhost:${Number(process.env.PORT) || 8787}`));
+
+// LP incentive rounds: measure each campaign's pool and set stakes, every 10 minutes, when this server has the key.
+if (inc.DELEGATE && process.env.INCENTIVES !== "off") setInterval(() => inc.rounds10().catch((e) => console.error("incentive round:", e)), 600000);
