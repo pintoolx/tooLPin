@@ -3,6 +3,7 @@ import type { PoolRisk, TopPool } from "../lib/types.js";
 import { lpable, lpFees, feeYield, venue } from "./home.js";
 import { rank, ratingCell } from "./rating.js";
 import { $, api, app, esc, message, ok, pct, usd } from "./util.js";
+import { savedWallet } from "./wallet.js";
 
 const PRESETS: [label: string, query: string][] = [
   ["$1,000 in SOL, BTC or ETH pairs for 30 days, low risk", "deposit=1000&days=30&assets=major&appetite=low"],
@@ -11,6 +12,7 @@ const PRESETS: [label: string, query: string][] = [
 ];
 
 export async function renderStart() {
+  const mine = savedWallet(); // a returning visitor's wallet goes straight to its positions
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">tooLPin</span>
@@ -23,7 +25,7 @@ export async function renderStart() {
         <span class="eyebrow">I already provide liquidity</span>
         <h2>Check my positions</h2>
         <p class="muted">Each position in your wallet on Orca, Raydium and Meteora: in range or not, what it earns a day, what arbitrage takes, and whether a better pool exists. An Orca position can be moved back around the price from there.</p>
-        <div class="actions"><a class="primary" href="#/wallet">Connect a wallet</a></div>
+        <div class="actions">${mine ? `<a class="primary" href="#/wallet/${esc(mine)}">See my positions</a><a href="#/wallet">Use another wallet</a>` : `<a class="primary" href="#/wallet">Connect a wallet</a>`}</div>
       </article>
       <article class="panel path">
         <span class="eyebrow">I want to provide liquidity</span>
@@ -70,14 +72,22 @@ function example(pools: TopPool[], risk: Record<string, PoolRisk>) {
 
 function finder(pools: TopPool[], risk: Record<string, PoolRisk>) {
   const form = $<HTMLFormElement>("start-find"), out = $("start-found");
+  // Tokens seen in a pool of two majors or two dollar tokens are themselves one or the other.
+  const familiar = new Set(pools.filter((p) => p.tags.includes("major") || p.tags.includes("dollar")).flatMap((p) => [p.base.mint, p.quote.mint]));
   form.onsubmit = (e) => {
     e.preventDefault();
     const t = String(new FormData(form).get("token") ?? "").trim().toLowerCase();
     if (!t) return;
-    const list = pools.filter((p) => lpable(p) && [p.base.symbol, p.quote.symbol].some((s) => s.toLowerCase() === t))
-      .sort((a, b) => (rank(risk[b.address]?.rating) ?? -1) - (rank(risk[a.address]?.rating) ?? -1) || (feeYield(b) ?? 0) - (feeYield(a) ?? 0));
+    // A symbol, or failing that a name ("solana"). A pool whose other token is SOL, BTC, ETH or a dollar token comes
+    // first: someone holding one token rarely wants to buy an unfamiliar one to pair it with.
+    const named = (x: TopPool["base"]) => [x.name?.toLowerCase(), x.coinId, x.coinId?.replace(/^wrapped-/, "")].some((n) => n === t || n === t.replace(/\s+/g, "-")); // SOL is listed as "Wrapped SOL", id wrapped-solana
+    const has = (p: TopPool, by: "symbol" | "name") => [p.base, p.quote].find((x) => (by === "symbol" ? x.symbol.toLowerCase() === t : named(x)));
+    const by = pools.some((p) => has(p, "symbol")) ? "symbol" : "name";
+    const plain = (p: TopPool) => +(p.tags.includes("major") || p.tags.includes("dollar") || familiar.has((has(p, by) === p.base ? p.quote : p.base).mint));
+    const list = pools.filter((p) => lpable(p) && has(p, by))
+      .sort((a, b) => plain(b) - plain(a) || (rank(risk[b.address]?.rating) ?? -1) - (rank(risk[a.address]?.rating) ?? -1) || (feeYield(b) ?? 0) - (feeYield(a) ?? 0));
     out.innerHTML = list.slice(0, 5).map((p) => `<li><a class="row" href="#/pool/${esc(p.address)}"><span class="grade-slot">${ratingCell(risk[p.address], true, "")}</span><span class="who"><strong>${esc(p.name)}</strong><span class="muted">${esc(venue(p))} · fee yield ${pct(feeYield(p), 0)} · ${usd(p.tvlUsd)} TVL</span></span></a></li>`).join("")
-      || `<li class="muted">No listed pool over $100K holds ${esc(t.toUpperCase())}. <a href="#/pools">Search every pool</a></li>`;
-    if (list.length > 5) out.insertAdjacentHTML("beforeend", `<li class="muted">${list.length - 5} more in <a href="#/market">Market today</a>. Best rated first.</li>`);
+      || `<li class="muted">No listed pool over $100K holds ${esc(t.toUpperCase())}. <a href="#/pools?q=${encodeURIComponent(t)}">Search every pool for it</a></li>`;
+    if (list.length > 5) out.insertAdjacentHTML("beforeend", `<li class="muted">${list.length - 5} more: <a href="#/pools?q=${encodeURIComponent(t)}">search all pools for ${esc(t.toUpperCase())}</a>. Pairs with SOL, BTC, ETH or a dollar token come first, then the best rated.</li>`);
   };
 }

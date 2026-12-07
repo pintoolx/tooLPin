@@ -2,8 +2,24 @@
 import { backtest, candidates, forecast, realizedVol, scan, smoothed, type Bands, type Candle, type Strategy } from "../lib/engine.js";
 import type { CandlesResponse, CompareRow, LiquidityHistory, Peers, PoolDetail, PoolRisk, StockAsset, TokenHealth } from "../lib/types.js";
 import { compoundsItself, PROTOCOLS } from "../lib/protocols.js";
+import { toggleWatch, watched } from "./home.js";
 import { badge, ratingPanel, summary } from "./rating.js";
-import { $, api, app, esc, feeCell, flags, message, MODEL, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
+import { $, api, app, esc, feeCell, flags, message, MODEL, nav, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
+
+// The venue's own page for a pool, where a position is opened. Each form was opened in a browser on 2026-12-07 and
+// landed on the pool it names; a venue without a checked form gets the explorer link only.
+const raydiumPool = (a: string) => `https://raydium.io/liquidity/increase/?mode=add&pool_id=${a}`;
+const VENUE_PAGE: Record<string, (address: string) => string> = {
+  "Orca Whirlpool": (a) => `https://www.orca.so/pools/${a}`,
+  "Raydium CLMM": (a) => `https://raydium.io/clmm/create-position/?pool_id=${a}`,
+  "Raydium CPMM": raydiumPool,
+  "Raydium AMM v4": raydiumPool,
+  "Meteora DLMM": (a) => `https://www.meteora.ag/dlmm/${a}`,
+  "Meteora DAMM v2": (a) => `https://www.meteora.ag/dammv2/${a}`,
+  "PancakeSwap v3": (a) => `https://solana.pancake.xyz/clmm/create-position/?pool_id=${a}`,
+};
+// The way back names the page the visitor came from, where that is not the market table.
+const BACK: [prefix: string, label: string][] = [["#/wallet/", "the wallet's positions"], ["#/analyst", "the analyst"], ["#/stocks", "tokenized stocks"], ["#/pools", "all pools"], ["#/protocols", "protocols"]];
 
 // Chart.js is vendored and loaded by a script tag, so it has no types here.
 declare const Chart: any;
@@ -82,13 +98,18 @@ export async function renderPool(address: string) {
     <dt>Held by top 10</dt><dd>${ok(t.top10Pct) ? t.top10Pct.toFixed(1) + "%" : "n/a"}</dd><dt>Mint authority</dt><dd>${esc(t.mintAuthority ?? "n/a")}</dd><dt>Freeze authority</dt><dd>${esc(t.freezeAuthority ?? "n/a")}</dd>
     <dt>Developer holds</dt><dd>${ok(t.devHoldingPct) ? t.devHoldingPct.toFixed(1) + "%" : "n/a"}</dd></dl></article>`;
   const opt = (list: string[][], cur: string) => list.map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`).join("");
+  const venueName = c.venue ?? p.dex.name, venuePage = closed ? null : VENUE_PAGE[venueName]?.(p.address) ?? null;
+  const venueLink = venuePage ? `<a class="secondary" href="${esc(venuePage)}" target="_blank" rel="noopener">Open this pool on ${esc(venueName)}</a>` : "";
+  const from = BACK.find(([prefix]) => nav.from.startsWith(prefix));
+  document.title = `${p.name} on ${venueName} · tooLPin`;
   const ranges = full ? [["full", "Full range"]] : [["0.02", "2% each side"], ["0.05", "5% each side"], ["0.1", "10% each side"], ["0.2", "20% each side"], ["0.5", "50% each side"], ["full", "Full range"], ["custom", "Custom prices"]];
 
   app.innerHTML = `
-    <p><a href="${p.stock ? "#/stocks" : "#/market"}">Back to ${p.stock ? "tokenized stocks" : "market today"}</a></p>
+    <p>${from ? `<a href="${esc(nav.from)}">Back to ${from[1]}</a>` : `<a href="${p.stock ? "#/stocks" : "#/market"}">Back to ${p.stock ? "tokenized stocks" : "market today"}</a>`}</p>
     <section class="page-head">
       <div class="pool-title"><h1>${esc(p.name)}</h1><span class="chip accent">${esc(c.venue ?? p.dex.name)}</span><span class="chip">${MODEL[c.kind]}</span>${p.stock ? `<span class="chip accent">${esc(p.stock.type)}: ${esc(p.stock.symbol)}</span>` : ""} ${flags(p)}</div>
       <span class="mono">${esc(p.address)}</span>
+      <div class="actions">${venueLink}<a href="https://solscan.io/account/${esc(p.address)}" target="_blank" rel="noopener">See the account on Solscan</a><button type="button" class="watch" id="pool-watch"></button></div>
       ${p.flags.map((f) => (f.id === "history" ? `<p class="muted">${esc(f.text)}</p>` : `<div class="notice">${esc(f.text)}</div>`)).join("")}
       ${c.note ? `<div class="notice ${closed ? "" : "info"}">${esc(c.note)}</div>` : ""}
     </section>
@@ -159,7 +180,7 @@ export async function renderPool(address: string) {
           <label class="field"><span class="eyebrow">Opening cost, USD</span><input name="open" type="number" min="0" step="any" value="0" inputmode="decimal"></label>
         </fieldset>
       </form>
-      <div class="actions"><button class="primary" id="bt-run" type="button">Run backtest</button><button class="secondary" id="bt-suggest" type="button">Suggest strategies</button></div>
+      <div class="actions"><button class="primary" id="bt-run" type="button" disabled>Run backtest</button><button class="secondary" id="bt-suggest" type="button" disabled>Suggest strategies</button>${venueLink}</div>
       <p class="muted" id="bt-status" role="status"></p>
       <section class="summary" id="bt-stats"></section>
       <div class="grid" id="bt-charts"><div><p class="eyebrow">Price and range</p><div class="chart"><canvas id="bt-price"></canvas></div><p class="muted" id="bt-drag" aria-live="off"></p></div><div id="bt-value-wrap" hidden><p class="eyebrow">Position value, USD</p><div class="chart"><canvas id="bt-value"></canvas></div></div></div>
@@ -178,6 +199,10 @@ export async function renderPool(address: string) {
       ${p.recent.tape.map((t) => `<tr><td>${new Date(t.t * 1000).toISOString().slice(11, 19)}</td><td class="${t.side > 0 ? "ok" : "bad"}">${t.side > 0 ? "Buy" : "Sell"}</td><td class="num">${usd(t.usd)}</td><td class="num">${sig(t.price, 6)}</td><td class="mono">${esc(t.from.slice(0, 4))}…${esc(t.from.slice(-4))}</td></tr>`).join("")}</tbody></table></div></details></section>`;
 
   // In-page links cannot use #fragments: the hash holds the route.
+  const watch = $("pool-watch");
+  const paintWatch = () => { const on = watched().has(p.address); watch.setAttribute("aria-pressed", String(on)); watch.textContent = on ? "Watching" : "Watch"; };
+  watch.onclick = () => { toggleWatch(p.address); paintWatch(); };
+  paintWatch();
   app.querySelector(".jump")?.addEventListener("click", (e) => { const id = (e.target as HTMLElement).closest<HTMLElement>("[data-jump]")?.dataset.jump; if (id) document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" }); });
 
   // Same pair elsewhere and hedge venues: slower and optional, so they fill in on their own.
@@ -365,9 +390,21 @@ export async function renderPool(address: string) {
         ...modelNotes(),
       ].filter(Boolean).map((t) => `<li>${t}</li>`).join("");
       status.textContent = "";
+      // The address bar now carries the run, so it can be bookmarked or sent to someone: the choices that differ from
+      // what the page opens with, which is also what a link is read back into.
+      const q = new URLSearchParams();
+      for (const el of form.elements) {
+        if (!(el instanceof HTMLInputElement || el instanceof HTMLSelectElement) || el.closest("label")?.hidden) continue;
+        const opens = el instanceof HTMLInputElement ? el.defaultValue : ([...el.options].find((o) => o.defaultSelected) ?? el.options[0]).value;
+        if (el.value !== opens) q.set(el.name, el.value);
+      }
+      q.set("run", "1");
+      if (location.hash.startsWith(`#/pool/${address}`)) history.replaceState(history.state, "", `#/pool/${address}?${q}`);
     } catch (e) { status.textContent = message(e); $("bt-value-wrap").hidden = true; }
   };
   $("bt-run").onclick = runBacktest;
+  // Both buttons wait for the price history above: until it has arrived there is nothing to run them on.
+  for (const id of ["bt-run", "bt-suggest"]) $<HTMLButtonElement>(id).disabled = false;
 
   // The range can be set on the chart itself: drag either dashed line and the backtest reruns on release.
   const canvas = $<HTMLCanvasElement>("bt-price"), hint = $("bt-drag");

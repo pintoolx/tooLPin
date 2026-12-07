@@ -8,7 +8,7 @@ import { renderPool } from "./pool.js";
 import { paintButton, renderWallet } from "./wallet.js";
 import type { Pool, PoolRisk, StockAsset } from "../lib/types.js";
 import { ratingCell } from "./rating.js";
-import { $, api, app, esc, feeCell, flags, message, MODEL, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
+import { $, api, app, esc, feeCell, flags, message, MODEL, nav, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
 
 function poolRow(p: Pool, risk: PoolRisk | undefined, pending: string, extra = "") {
   const turnover = p.tvlUsd > 0 ? p.volumeUsd.h24 / p.tvlUsd : null;
@@ -40,6 +40,9 @@ const VENUES: [string, string][] = [["", "All venues"], ["orca", "Orca"], ["rayd
 const state = { q: "", dexes: "", minTvl: "100000", minVol: "0", sort: "h24_volume_usd_desc", listed: true, page: 1 };
 
 async function renderPools() {
+  // A link can carry a search, e.g. #/pools?q=SOL (the front page's "more" link).
+  const asked = new URLSearchParams(location.hash.split("?")[1] ?? "").get("q");
+  if (asked !== null) Object.assign(state, { q: asked, page: 1 });
   const opt = (list: [string, string][], cur: string) => list.map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`).join("");
   app.innerHTML = `
     <section class="page-head">
@@ -134,12 +137,38 @@ async function renderStocks() {
   } catch (e) { status.textContent = `Could not load tokenized assets: ${message(e)}`; }
 }
 
+const HOME_TITLE = document.title;
+const TITLES: Record<string, string> = { market: "Market today", pools: "All pools", stocks: "Tokenized stocks", protocols: "Protocols", analyst: "Analyst", wallet: "My positions", method: "How the numbers are checked", pool: "Pool" };
+
+// Back and forward return to where the visitor had scrolled; a new page starts at the top. A history entry this page
+// has shown before carries a key in history.state, which is how a return is told from a first visit.
+history.scrollRestoration = "manual";
+const scrolled = new Map<number, number>();
+let entry = 0, here = "";
+/** Scrolls to `y` once the page is tall enough to hold it: content arrives after the route changes. */
+function settle(y: number) {
+  const mine = entry, until = Date.now() + 10000;
+  const timer = setInterval(() => {
+    if (entry !== mine || Date.now() > until) return clearInterval(timer);
+    if (document.documentElement.scrollHeight - window.innerHeight >= y) { clearInterval(timer); window.scrollTo(0, y); }
+  }, 100);
+  for (const type of ["wheel", "touchstart", "keydown"]) window.addEventListener(type, () => clearInterval(timer), { once: true, passive: true }); // the visitor has taken over
+}
+
 function route() {
   const [, view, arg] = location.hash.split("?")[0].split("/"); // a pool link may carry backtest settings after "?"
   document.querySelectorAll(".tabs a").forEach((a) => a.toggleAttribute("aria-current", false));
   const tab = document.querySelector(`.tabs a[data-view="${view}"]`);
-  if (tab) tab.setAttribute("aria-current", "page");
+  if (tab) { tab.setAttribute("aria-current", "page"); tab.scrollIntoView({ block: "nearest", inline: "nearest" }); } // the tabs scroll sideways on a phone
+  document.title = TITLES[view] ? `${TITLES[view]} · tooLPin` : HOME_TITLE;
+  nav.from = here; here = location.hash;
+  scrolled.set(entry, window.scrollY); // the page being left is still on screen at this point
+  const known: number | undefined = history.state?.k;
+  entry = known ?? Date.now() + Math.random();
+  if (known === undefined) history.replaceState({ k: entry }, "");
+  const y = known === undefined ? 0 : scrolled.get(entry) ?? 0;
   window.scrollTo(0, 0);
+  if (y) settle(y);
   if (view === "pool" && arg) renderPool(arg);
   else if (view === "wallet") renderWallet(arg);
   else if (view === "stocks") renderStocks();

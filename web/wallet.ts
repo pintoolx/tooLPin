@@ -71,12 +71,14 @@ export async function renderWallet(address?: string) {
       <span class="eyebrow">My positions</span>
       <h1>${esc(short(address))} <span>as an LP.</span></h1>
       <p>Every LP position this wallet holds on Orca, Raydium and Meteora, valued at today's on-chain price, with what each one earns and risks. Read from Solana; nothing is stored about the wallet. An Orca position can be moved to a new range from here: tooLPin prepares the transaction and the wallet signs it.</p>
-      <div class="actions">${mine ? `<button type="button" class="secondary" id="wallet-off">Disconnect</button>` : `<a href="#/wallet">Use another wallet</a>`}<a href="#/analyst?wallet=${esc(address)}">Ask the analyst about these positions</a></div>
+      <div class="actions">${mine ? `<button type="button" class="secondary" id="wallet-off">Disconnect</button>` : `<button type="button" class="secondary" id="wallet-keep">Remember this wallet here</button><a href="#/wallet">Use another wallet</a>`}<a href="#/analyst?wallet=${esc(address)}">Ask the analyst about these positions</a></div>
     </section>
     <section class="summary" id="wallet-stats"></section>
     <p class="muted" id="wallet-status" role="status">Reading the wallet's positions from Solana…</p>
     <section class="positions" id="wallet-list"></section>`;
   if (mine) $("wallet-off").addEventListener("click", () => { remember(null); location.hash = "#/wallet"; });
+  // A pasted address can be kept too, for a browser with no wallet in it: the header and the front page then lead here.
+  else $("wallet-keep").addEventListener("click", () => { remember(address); renderWallet(address); });
   $("wallet-list").addEventListener("submit", (e) => {
     e.preventDefault();
     const form = e.target as HTMLFormElement, box = form.closest<HTMLElement>(".move")!;
@@ -136,6 +138,11 @@ async function send(owner: string, button: HTMLButtonElement) {
 
 function renderConnect() {
   const found = solanaWallets();
+  // A phone's own browser holds no wallet; the wallet apps carry a browser that does, opened by these links.
+  const inApp = (prefix: string) => `${prefix}${encodeURIComponent(location.href)}?ref=${encodeURIComponent(location.origin)}`;
+  const none = matchMedia("(pointer: coarse)").matches
+    ? `No Solana wallet found in this browser. On a phone, a wallet connects and signs inside its own app: open this page <a href="${esc(inApp("https://phantom.com/ul/browse/"))}">in Phantom</a> or <a href="${esc(inApp("https://solflare.com/ul/v1/browse/"))}">in Solflare</a>, or paste an address below.`
+    : "No Solana wallet found in this browser. Paste an address below instead.";
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">My positions</span>
@@ -145,7 +152,7 @@ function renderConnect() {
     <section class="panel">
       <h2>Connect</h2>
       <p class="muted">Connecting only reads the wallet's address. A signature is asked for in one place: when you choose to send a move you prepared for one of your own positions.</p>
-      <div class="actions" id="wallet-picks">${found.map((w, i) => `<button type="button" class="primary" data-i="${i}"><img src="${esc(w.icon)}" alt="" width="20" height="20"> ${esc(w.name)}</button>`).join("") || `<span class="muted">No Solana wallet found in this browser. Paste an address below instead.</span>`}</div>
+      <div class="actions" id="wallet-picks">${found.map((w, i) => `<button type="button" class="primary" data-i="${i}"><img src="${esc(w.icon)}" alt="" width="20" height="20"> ${esc(w.name)}</button>`).join("") || `<span class="muted">${none}</span>`}</div>
       <p class="muted" id="wallet-error" role="status"></p>
       <form class="filters" id="wallet-form">
         <label class="field grow"><span class="eyebrow">Or look at any wallet</span><input name="address" placeholder="Solana wallet address" autocomplete="off" spellcheck="false" required pattern="[1-9A-HJ-NP-Za-km-z]{32,44}"></label>

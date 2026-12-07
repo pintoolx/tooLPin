@@ -16,12 +16,13 @@ export const feeYield = (p: Pool, w: Span = "h24") => (lpable(p) && p.tvlUsd > 0
 export const venue = (p: Pool) => p.chain.venue ?? p.dex.name;
 
 // The view's choices outlive a visit to a pool page.
+const VIEW_KEY = "toolpin.market", WATCH_KEY = "toolpin.watch";
 const view = { category: "all" as Category, span: "h24" as Span, sort: "fees" as SortKey, down: true, lpOnly: true, all: false };
-const WATCH_KEY = "toolpin.watch";
-function watched(): Set<string> {
+try { Object.assign(view, JSON.parse(sessionStorage.getItem(VIEW_KEY) ?? "{}")); } catch { /* storage unavailable: the choices last until a reload */ }
+export function watched(): Set<string> {
   try { return new Set(JSON.parse(localStorage.getItem(WATCH_KEY) ?? "[]")); } catch { return new Set(); }
 }
-function toggleWatch(address: string) {
+export function toggleWatch(address: string) {
   const set = watched();
   if (!set.delete(address)) set.add(address);
   try { localStorage.setItem(WATCH_KEY, JSON.stringify([...set])); } catch { /* storage is unavailable, so the watchlist cannot be kept */ }
@@ -103,6 +104,7 @@ export async function renderHome() {
     fees: (p) => (lpable(p) ? lpFees(p, view.span) : null), yield: (p) => feeYield(p, view.span), risk: paid, change: (p) => p.change.h24,
   };
   const draw = () => {
+    try { sessionStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch { /* as above */ }
     const watch = watched();
     const rows = pools.filter((p) => (view.category === "all" || (view.category === "watch" ? watch.has(p.address) : p.tags.includes(view.category))) && (!view.lpOnly || lpable(p)))
       .sort((a, b) => ((value[view.sort](b) ?? -Infinity) - (value[view.sort](a) ?? -Infinity)) * (view.down ? 1 : -1));
@@ -121,9 +123,12 @@ export async function renderHome() {
         <td class="num ${tone(p.change.h24)}">${ok(p.change.h24) ? signedPct(p.change.h24 / 100, 1) : "n/a"}</td>
         <td><button type="button" class="watch" data-watch="${esc(p.address)}" aria-pressed="${watch.has(p.address)}">${watch.has(p.address) ? "Watching" : "Watch"}</button></td>
       </tr>`).join("") || `<tr><td colspan="11" class="muted">${view.category === "watch" ? "Nothing on the watchlist yet. Press Watch on any row; the list is kept in this browser." : "No pool in this category right now."}</td></tr>`}</tbody>`;
-    $("home-more").innerHTML = rows.length > 100 ? `<button type="button" class="secondary">${view.all ? "Show the first 100" : `Show all ${rows.length} pools`}</button>` : "";
+    // A pool can be watched from its own page without being in this table.
+    const elsewhere = view.category === "watch" ? [...watch].filter((a) => !pools.some((p) => p.address === a)) : [];
+    $("home-more").innerHTML = (rows.length > 100 ? `<button type="button" class="secondary">${view.all ? "Show the first 100" : `Show all ${rows.length} pools`}</button>` : "") +
+      (elsewhere.length ? `<span class="muted">Also watched, outside this table (under $100K or unlisted): ${elsewhere.map((a) => `<a href="#/pool/${esc(a)}">${esc(a.slice(0, 4))}…${esc(a.slice(-4))}</a>`).join(", ")}</span>` : "");
   };
-  $("home-more").onclick = () => { view.all = !view.all; draw(); };
+  $("home-more").onclick = (e) => { if ((e.target as Element).closest("button")) { view.all = !view.all; draw(); } };
   table.onclick = (e) => {
     const target = e.target as Element, sort = target.closest<HTMLElement>("[data-sort]"), watch = target.closest<HTMLElement>("[data-watch]"), row = target.closest<HTMLElement>("tr[data-pool]");
     if (sort) { const key = sort.dataset.sort as SortKey; view.down = view.sort === key ? !view.down : true; view.sort = key; draw(); }

@@ -10,6 +10,8 @@ export function $<T extends HTMLElement = HTMLElement>(id: string): T {
   return el as T;
 }
 export const app = $("app");
+/** Where the visitor was before this page, as a hash, so a page can offer the way back to it. */
+export const nav = { from: "" };
 
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 // Every string from the API passes through esc: token names and symbols are user-controlled.

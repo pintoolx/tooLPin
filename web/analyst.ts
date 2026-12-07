@@ -4,8 +4,14 @@ import type { Status } from "../lib/types.js";
 import { $, api, app, esc, message } from "./util.js";
 
 // A run outlives a visit to a pool page: its events are kept here and replayed when the visitor comes back.
-const run = { events: [] as AgentEvent[], busy: false, error: "", stop: null as AbortController | null };
+const run = { events: [] as AgentEvent[], busy: false, error: "", stop: null as AbortController | null, kept: 0 };
 const goal = { deposit: "10000", days: "30", assets: "major", appetite: "medium", note: "", wallet: "" };
+// The last finished brief is kept in this browser with its goal, so a reload or a closed tab does not lose a run.
+const KEPT = "toolpin.brief";
+try {
+  const k = JSON.parse(localStorage.getItem(KEPT) ?? "null");
+  if (k) { run.events = k.events; run.kept = k.at; Object.assign(goal, k.goal); }
+} catch { /* storage unavailable or an unreadable entry: start empty */ }
 const TOOL: Record<string, string> = { list_pools: "Screen", pool_facts: "Facts", backtest: "Backtest", suggest_strategies: "Strategy scan", forecast: "Forecast", same_pair_elsewhere: "Other venues", wallet_positions: "Wallet" };
 
 const opt = (list: [string, string][], cur: string) => list.map(([v, l]) => `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`).join("");
@@ -50,12 +56,12 @@ function sync() {
   if (!mounted()) return;
   $("an-run").hidden = run.busy;
   $("an-stop").hidden = !run.busy;
-  $("an-status").textContent = run.busy ? "Working. A run takes one to three minutes; you can open results as they arrive and come back." : run.error;
+  $("an-status").textContent = run.busy ? "Working. A run takes one to three minutes; you can open results as they arrive and come back." : run.error || (run.kept ? `This brief was kept in this browser from ${new Date(run.kept).toLocaleString()}. Its figures are from then; run again for today's.` : "");
 }
 
 async function start() {
   const q = new URLSearchParams(goal);
-  run.events = []; run.error = ""; run.busy = true; run.stop = new AbortController();
+  run.events = []; run.error = ""; run.kept = 0; run.busy = true; run.stop = new AbortController();
   if (mounted()) { $("an-trace").innerHTML = ""; $("an-brief").innerHTML = ""; $("an-trace-panel").hidden = true; }
   sync();
   try {
@@ -71,6 +77,7 @@ async function start() {
       for (const line of lines) if (line.trim()) { const e = JSON.parse(line) as AgentEvent; run.events.push(e); show(e); }
     }
     if (!run.events.some((e) => e.type === "brief" || e.type === "error")) run.error = "The connection closed before the analyst finished.";
+    if (run.events.some((e) => e.type === "brief")) try { localStorage.setItem(KEPT, JSON.stringify({ at: Date.now(), goal, events: run.events })); } catch { /* not kept */ }
   } catch (e) {
     run.error = run.stop.signal.aborted ? "Stopped." : message(e);
   }

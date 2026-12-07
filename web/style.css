@@ -229,8 +229,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .header .tabs { align-self: center; }
 @media (max-width: 560px) {
   .header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  .header .tabs { width: 100%; gap: 8px; overflow: visible; border: 0; border-radius: 0; box-shadow: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .header .tabs a { flex: 1; min-height: 44px; display: grid; place-items: center; padding: 8px 12px; border: 2px solid var(--ink); border-radius: 8px; box-shadow: 0 2px 0 var(--ink); text-align: center; }
+  /* One row that scrolls sideways, cut off at the screen's edge to show there is more: five tabs stacked in two columns took a third of a phone's first screen. */
+  .header .tabs { margin-inline: -16px; padding: 0 16px 4px; gap: 8px; overflow-x: auto; scrollbar-width: none; border: 0; border-radius: 0; box-shadow: none; display: flex; }
+  .header .tabs a { flex: 0 0 auto; min-height: 44px; display: grid; place-items: center; padding: 8px 14px; border: 2px solid var(--ink); border-radius: 8px; box-shadow: 0 2px 0 var(--ink); text-align: center; }
   .header .tabs > * + * { border-left: 2px solid var(--ink); }
 }
 
@@ -507,3 +508,7 @@ h3.pair { margin: 24px 0 0; font-size: 16px; }
 .move p { margin: 0; line-height: 1.6; }
 .move .filters { align-items: flex-end; }
 .move-out { display: grid; gap: 10px; }
+
+/* A button that cannot act yet, such as a backtest before the price history has loaded. */
+button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; filter: none; }
+.actions a.secondary { text-decoration: none; }

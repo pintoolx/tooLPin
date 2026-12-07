@@ -15,8 +15,8 @@ Built for the Superteam Earn track "Long Tail: Trading & Financial Markets with 
 
 **Front page.** One live example of the gap between fee APR and what LPs keep (the pool paying the
 most fees whose fees still fell short of its arbitrage loss), then a way in for each visitor: check
-my positions, find a pool for a token (best rated first), market today, or let the analyst plan a
-position from a preset goal.
+my positions, find a pool for a token (pairs with SOL, BTC, ETH or a dollar token first, then the
+best rated), market today, or let the analyst plan a position from a preset goal.
 
 **Market today.** Every listed Solana pool holding at least $100K (about 680), read for an LP: fees paid to LPs in the last day, where
 they were paid, how much volume sits in venues that take no public liquidity, and four rankings
@@ -62,8 +62,11 @@ simulate it, and shows what the simulation did before anything is signed: the ne
 what ends up in the position, what is left loose in the wallet, and the cost. A move whose
 simulation fails, or loses more than 1.5% to the swap, is not handed out. The owner signs it in
 their own wallet. tooLPin holds no keys and no funds, has no program of its own on chain, and
-nothing rebalances by itself. The analyst can be given a wallet too, and then starts from the
-positions it holds.
+nothing rebalances by itself. The analyst can be given a wallet too: it then starts from the
+positions it holds and can replay a position's own range, passive or re-centred on exit. One run
+with a wallet was made on the live site on 2026-12-07 (16 tool calls, 84 seconds, nothing removed
+from the brief); the replay of a position's own range was added after it and is checked by running
+the tool alone against the pool page, not yet by a full run.
 
 **Protocols.** Where LPs are paid, venue by venue, with Raydium and Meteora opening into their
 products: pools, TVL, volume, LP fees, the cut of the fee LPs keep as read on chain, fee yield,
@@ -82,7 +85,9 @@ signers, token health (holders, top-10 share, mint and freeze authority), and po
 independent sources. A cross-check table puts CoinGecko's volume and our modelled LP fees next to
 the venue's own figures. Two more panels answer what an LP asks next: where else the same pair can
 be LPed (fee tier, TVL, volume and fee APR on every venue), and which perpetuals could hedge the
-position, with their funding rates.
+position, with their funding rates. The page links to the pool on its venue (Orca, Raydium, Meteora
+and PancakeSwap, each link form checked in a browser) and on Solscan, and a pool can be put on the
+watchlist from here.
 
 The page lists the same pair on other venues with each one's deal, and "Run this position on every
 venue" replays the backtest form's position on up to six of them, each with its own candles,
@@ -90,7 +95,9 @@ liquidity and fee. Rewards the venue pays on top of fees are shown separately, f
 
 **Backtest.** A range position replayed over CoinGecko candles: fees, impermanent loss, net
 result against simply holding, time in range, drawdown. Every assumption is printed under the
-result, with a sensitivity line for the least certain input (pool liquidity).
+result, with a sensitivity line for the least certain input (pool liquidity). After a run the
+address bar carries the settings that differ from the page's defaults, so a run can be bookmarked or
+sent to someone and reopens to the same figures.
 
 **Strategies.** The position can be left passive or managed: rebalance when the price leaves the
 range (at once or after a wait) or on a schedule, choose the asset split after each rebalance or
@@ -111,7 +118,8 @@ and strategies, checks whether a result survives days it was not picked on, and 
 Each step shows as it happens. The brief it hands in cites the results it rests on, and every
 figure on the page is printed from those results by tooLPin's code: the model writes the reasoning
 and chooses what to run, never a number. Wording that carries a number no cited result contains is
-removed before display. Each result links to the pool page with the same settings. It needs an
+removed before display. Each result links to the pool page with the same settings, and the last
+finished brief is kept in the browser, so a reload does not lose a run. It needs an
 Anthropic API key; without one the rest of the app works unchanged.
 
 **Tokenized stocks.** Stocks, ETFs and commodities with LP-able Solana pools, each priced against a
