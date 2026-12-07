@@ -117,7 +117,7 @@ export async function renderPool(address: string) {
       ${c.note ? `<div class="notice ${closed ? "" : "info"}">${esc(c.note)}</div>` : ""}
     </section>
     <nav class="jump" aria-label="On this page">${[["rating", "Rating"], ["stats", "Figures"], ["price-chart", "Price"], ["peers", "Other venues"], ["backtest", "Backtest"], ["forecast", "Forecast"], ["incentives", "Incentives"], ["open", "Open a position"], ["talk", "Talk"]].filter(([id]) => !closed || !["rating", "backtest", "forecast", "incentives", "open"].includes(id)).map(([id, l]) => `<button type="button" data-jump="${id}">${l}</button>`).join("")}</nav>
-    ${closed ? "" : `<section class="panel" id="rating"><span class="eyebrow">Rating</span><h2>Is this pool worth an LP's capital?</h2><div id="rating-body"><p class="muted">Working out the rating from 90 days of candles and sampled trades. A pool opened for the first time takes about a minute.</p></div></section>`}
+    ${closed ? "" : `<section class="panel" id="rating"><span class="eyebrow">Rating</span><h2>LP rating</h2><div id="rating-body"><p class="muted">Working out the rating from 90 days of candles and sampled trades. A pool opened for the first time takes about a minute.</p></div></section>`}
     <section class="summary" id="stats">
       ${stat("Price", sig(p.price), `${esc(p.quote.symbol)} per ${esc(p.base.symbol)}`, "accent")}
       ${stat("TVL", usd(p.tvlUsd), "CoinGecko reserve")}
@@ -132,34 +132,34 @@ export async function renderPool(address: string) {
       <article class="panel wide"><span class="eyebrow">Price and volume</span>
         <div class="panel-head"><h2>Hourly close, ${esc(p.quote.symbol)} per ${esc(p.base.symbol)}</h2><div class="segmented range" role="group" aria-label="Chart range" id="price-range">${[7, 30, 90].map((d) => `<button type="button" data-days="${d}" aria-pressed="${d === 30}">${d}d</button>`).join("")}</div></div>
         <p class="muted" id="price-note">Loading candles…</p><div class="chart tall"><canvas id="price-chart"></canvas></div></article>
-      <article class="panel"><span class="eyebrow">Flow</span><h2>Who is trading against LPs</h2>
-        <p class="muted">Buys and sells of ${esc(p.base.symbol)}. One-sided flow pushes the price through an LP's range.</p>
+      <article class="panel"><span class="eyebrow">Flow</span><h2>Trade flow</h2>
+        <p class="muted">Buys and sells of ${esc(p.base.symbol)}. Heavy one-way flow moves the price through LP ranges.</p>
         <div class="table-wrap"><table><thead><tr><th>Window</th><th class="num">Buys</th><th class="num">Sells</th><th class="num">Net</th></tr></thead><tbody>${flowRow("h1", "1 hour")}${flowRow("h6", "6 hours")}${flowRow("h24", "24 hours")}</tbody></table></div>
         <dl class="kv"><dt>Top 5 signers' share of the last ${p.recent.trades} trades</dt><dd>${pct(p.recent.top5Share, 0)}</dd><dt>Those trades span</dt><dd>${p.recent.seconds > 7200 ? (p.recent.seconds / 3600).toFixed(1) + " hours" : Math.round(p.recent.seconds / 60) + " minutes"}</dd></dl>
-        <p class="muted">A high share means flow is dominated by a few bots, usually arbitrage: the kind of volume that costs LPs the most.</p></article>
-      <article class="panel"><span class="eyebrow">Liquidity</span><h2>How deep is the pool</h2>
-        <p class="muted">USD needed to move the price 1%, from independent sources. Fees are shared in proportion to this.</p>
+        <p class="muted">A high share means a few bots, usually arbitrageurs, do most of the trading. That kind of volume costs LPs the most.</p></article>
+      <article class="panel"><span class="eyebrow">Liquidity</span><h2>Pool depth</h2>
+        <p class="muted">USD needed to move the price 1%, from independent sources. Fees are shared in proportion to this depth.</p>
         <dl class="kv">${sources.map(([, label, v]) => `<dt>${label}</dt><dd>${usd(moveCost(v, p))}</dd>`).join("") || "<dt>No liquidity estimate available</dt><dd>n/a</dd>"}</dl>
         ${ok(baseShare) ? `<p class="muted" style="margin-top:12px">Reserves: ${pct(baseShare, 0)} ${esc(p.base.symbol)}, ${pct(1 - baseShare, 0)} ${esc(p.quote.symbol)}</p><div class="bar" role="img" aria-label="Reserve split"><span style="width:${(baseShare * 100).toFixed(1)}%"></span><span style="width:${((1 - baseShare) * 100).toFixed(1)}%"></span></div>` : ""}
-        <p class="muted">These are independent estimates of liquidity at the current price. The first one listed is used below. CoinGecko's depth figure is matched to this pool by pair and volume, not by address, so treat it as a rough check.</p></article>
-      ${p.community ? `<article class="panel"><span class="eyebrow">Community</span><h2>What GeckoTerminal's visitors say</h2>
+        <p class="muted">The backtest and forecast below use the first estimate. CoinGecko's depth figure is matched to this pool by pair and volume rather than by address, so it is only a rough check.</p></article>
+      ${p.community ? `<article class="panel"><span class="eyebrow">Community</span><h2>GeckoTerminal votes</h2>
         <dl class="kv">${p.community.positive + p.community.negative > 0 ? `<dt>Votes</dt><dd>${p.community.positive.toFixed(0)}% positive, ${p.community.negative.toFixed(0)}% negative</dd>` : ""}<dt>Reported as suspicious</dt><dd>${p.community.reports.toLocaleString("en-US")} times</dd></dl>
-        <p class="muted">GeckoTerminal gives the votes as shares, not counts, so one vote can read 100%. <a href="https://www.geckoterminal.com/solana/pools/${esc(p.address)}" target="_blank" rel="noopener">Vote or report on GeckoTerminal</a>.</p></article>` : ""}
+        <p class="muted">GeckoTerminal reports votes as percentages, so a single vote can show 100%. <a href="https://www.geckoterminal.com/solana/pools/${esc(p.address)}" target="_blank" rel="noopener">Vote or report on GeckoTerminal</a>.</p></article>` : ""}
       ${p.tokens.map(health).join("")}
-      ${v ? `<article class="panel wide"><span class="eyebrow">Cross-check</span><h2>Do the inputs agree with ${esc(v.source.replace(" API", ""))}'s own figures?</h2>
+      ${v ? `<article class="panel wide"><span class="eyebrow">Cross-check</span><h2>Our inputs against ${esc(v.source.replace(" API", ""))}'s figures</h2>
         <div class="table-wrap"><table><thead><tr><th>Last 24 hours</th><th class="num">CoinGecko + our fee model</th><th class="num">${esc(v.source)}</th><th class="num">Ours / theirs</th></tr></thead><tbody>
           <tr><td>Volume</td><td class="num">${usd(p.volumeUsd.h24)}</td><td class="num">${usd(v.volume24h)}</td><td class="num">${ok(volRatio) ? volRatio.toFixed(2) + "x" : "n/a"}</td></tr>
           <tr><td>Fees paid to LPs</td><td class="num">${usd(v.modelLpFees24h)}</td><td class="num">${usd(v.lpFees24h)}</td><td class="num">${ok(feeRatio) ? feeRatio.toFixed(2) + "x" : "n/a"}</td></tr>
           <tr><td>Fee tier</td><td class="num">${feeCell(c)}</td><td class="num">${ok(v.feeRate) ? feeCell({ feeRate: v.feeRate }) : "n/a"}</td><td class="num">${ok(v.feeRate) && ok(c.feeRate) && v.feeRate > 0 ? (c.feeRate / v.feeRate).toFixed(2) + "x" : "n/a"}</td></tr>
         </tbody></table></div>
         <p class="muted">Our column is CoinGecko's volume times the fee tier and LP share read on chain. ${feeKWhy ? esc(feeKWhy) + ` The backtest and forecast below start with a fee multiplier of ${feeK}.` : ![volRatio, feeRatio].some((r) => ok(r) && Math.abs(r - 1) > 0.1) ? "They agree, so no fee correction is applied below." : /^Raydium/.test(v.source) ? "Raydium's API reports less volume than CoinGecko. We checked which is right against the chain itself: on 2026-12-05 CoinGecko's trades reproduced the fee-growth counters of two Raydium pools to within 1%, so CoinGecko's figure is kept and no correction is applied." : "The figures differ and no correction is applied below: read fee results as uncertain by that ratio."}${v.range ? ` Meteora reports this pool's liquidity is confined to prices ${sig(v.range.min, 4)} to ${sig(v.range.max, 4)}; it is modelled here as full range.` : ""}</p></article>` : ""}
-      ${p.stock ? `<article class="panel wide" id="stock-panel"><span class="eyebrow">Tokenized ${esc(p.stock.type)}</span><h2>${esc(p.stock.symbol)}: the market closes, this pool does not</h2><p class="muted" id="stock-note">Loading reference and sessions…</p><section class="summary" id="stock-stats"></section><div class="table-wrap"><table id="session-table"></table></div><p class="muted" id="gap-note"></p></article>` : ""}
-      <article class="panel"><span class="eyebrow">Same pair, other venues</span><h2>Where else this pair can be LPed</h2><div id="peers"><p class="muted">Loading…</p></div></article>
+      ${p.stock ? `<article class="panel wide" id="stock-panel"><span class="eyebrow">Tokenized ${esc(p.stock.type)}</span><h2>${esc(p.stock.symbol)} against its reference price</h2><p class="muted" id="stock-note">Loading reference and sessions…</p><section class="summary" id="stock-stats"></section><div class="table-wrap"><table id="session-table"></table></div><p class="muted" id="gap-note"></p></article>` : ""}
+      <article class="panel"><span class="eyebrow">Other venues</span><h2>The same pair elsewhere</h2><div id="peers"><p class="muted">Loading…</p></div></article>
       <article class="panel"><span class="eyebrow">Hedging</span><h2>Perpetuals on ${esc(p.base.symbol)}</h2><div id="hedge"><p class="muted">Loading…</p></div></article>
     </section>
     ${closed ? "" : `
-    <section class="panel" id="backtest"><span class="eyebrow">Backtest</span><h2>Would this position have beaten holding?</h2>
-      <p class="muted">A position deposited at the start of the period and replayed over CoinGecko candles. Leave it passive, or choose when it rebalances, what it holds afterwards and whether fees are reinvested.</p>
+    <section class="panel" id="backtest"><span class="eyebrow">Backtest</span><h2>Position against holding</h2>
+      <p class="muted">Replays a position opened at the start of the period over CoinGecko candles. Leave it passive, or set when it rebalances, what it holds after a rebalance and whether fees are reinvested.</p>
       <form class="backtest-form" id="bt-form">
         <fieldset><legend class="eyebrow">Position</legend>
           <label class="field"><span class="eyebrow">Deposit, USD</span><input name="deposit" type="number" min="1" step="any" value="10000" inputmode="decimal" required></label>
@@ -193,7 +193,7 @@ export async function renderPool(address: string) {
       <ul class="assume" id="bt-assume"></ul>
       <div id="bt-scan"></div>
     </section>
-    <section class="panel" id="forecast"><span class="eyebrow">Forecast</span><h2>What could the next days look like?</h2>
+    <section class="panel" id="forecast"><span class="eyebrow">Forecast</span><h2>The next days, simulated</h2>
       <p class="muted">500 simulated paths, rebuilt from this pool's own last 90 days of hourly moves and volume. It uses the deposit, range, fee and liquidity multiplier set above, with the range centred on the current price. The forecast is for a passive position: rebalancing and reinvesting are not simulated.</p>
       <div class="segmented" role="group" aria-label="Horizon" id="fc-horizon">${[[24, "1 day"], [168, "7 days"], [720, "30 days"]].map(([h, l]) => `<button type="button" data-steps="${h}" aria-pressed="${h === 168}">${l}</button>`).join("")}</div>
       <p class="muted" id="fc-status" role="status"></p>
@@ -224,7 +224,7 @@ export async function renderPool(address: string) {
     const paidCell = (a: string) => { const r = d.risk[a]; return !r ? `<span class="muted" title="Not rated yet: open that pool and it is rated on the spot">n/a</span>` : ok(r.feesPerLoss) ? `$${r.feesPerLoss.toFixed(2)}` : `<span title="${esc(r.why ?? "")}">n/a</span>`; };
     peersEl.innerHTML = rows.length > 1
       ? `<div class="table-wrap"><table class="rows"><thead><tr><th>Venue</th><th class="num">Fee tier</th><th class="num">LPs' cut</th><th>Fees</th><th class="num">TVL</th><th class="num">24h volume</th><th class="num">Fee APR, 24h</th><th class="num">Fees per $1 lost</th><th class="num">Rating</th></tr></thead><tbody>${rows.map((x) => { const name = x.chain.venue ?? x.dex.name, r = d.risk[x.address]?.rating; return `<tr><td>${x.address === address ? `<strong>${esc(name)}</strong> (this pool)` : `<a href="#/pool/${esc(x.address)}">${esc(name)}</a>`}</td><td class="num">${feeCell(x.chain)}</td><td class="num">${pct(x.chain.lpShare ?? null, 0)}</td><td>${PROTOCOLS[name] ? (PROTOCOLS[name].feesArrive === "compound" ? "compound" : "claimed") : "n/a"}</td><td class="num">${usd(x.tvlUsd)}</td><td class="num">${usd(x.volumeUsd.h24)}</td><td class="num">${pct(x.feeApr24h, 0)}</td><td class="num">${paidCell(x.address)}</td><td class="num">${r ? badge(r.overall, summary(r)) : "n/a"}</td></tr>`; }).join("")}</tbody></table></div>
-        <p class="muted">The same two tokens, a different deal on each venue: the fee tier, the cut of it LPs keep, and whether fees compound in the pool or wait to be claimed. <a href="#/protocols">How each venue pays LPs</a></p>
+        <p class="muted">Venues differ in fee tier, in the share of fees LPs keep, and in whether fees compound in the pool or wait to be claimed. <a href="#/protocols">How each venue pays LPs</a></p>
         <div class="actions"><button class="secondary" id="cmp-run" type="button">Run this position on every venue</button></div><p class="muted" id="cmp-status" role="status"></p><div id="cmp-out"></div>`
       : `<p class="muted">No other pool of this pair with at least $10K TVL among the 60 busiest pools of ${esc(d.base)}.</p>`;
     const cmp = document.getElementById("cmp-run") as HTMLButtonElement | null;
@@ -245,7 +245,7 @@ export async function renderPool(address: string) {
       cmp.disabled = false;
     };
     hedgeEl.innerHTML = d.perps.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Market</th><th class="num">Funding</th><th class="num">Open interest</th><th class="num">Basis</th></tr></thead><tbody>${d.perps.map((x) => `<tr><td>${esc(x.market)} <span class="muted">${esc(x.symbol)}</span></td><td class="num ${tone(x.fundingPct)}">${ok(x.fundingPct) ? x.fundingPct.toFixed(4) + "%" : "n/a"}</td><td class="num">${usd(x.openInterestUsd)}</td><td class="num">${ok(x.basisPct) ? x.basisPct.toFixed(2) + "%" : "n/a"}</td></tr>`).join("")}</tbody></table></div><p class="muted">The five perpetuals with the most open interest on ${esc(d.hedgeId)}. An LP holds ${esc(d.base)} while in range; a short here offsets it. Positive funding is paid to shorts, per funding interval. Information only: sizing a hedge depends on the range.</p>`
+      ? `<div class="table-wrap"><table><thead><tr><th>Market</th><th class="num">Funding</th><th class="num">Open interest</th><th class="num">Basis</th></tr></thead><tbody>${d.perps.map((x) => `<tr><td>${esc(x.market)} <span class="muted">${esc(x.symbol)}</span></td><td class="num ${tone(x.fundingPct)}">${ok(x.fundingPct) ? x.fundingPct.toFixed(4) + "%" : "n/a"}</td><td class="num">${usd(x.openInterestUsd)}</td><td class="num">${ok(x.basisPct) ? x.basisPct.toFixed(2) + "%" : "n/a"}</td></tr>`).join("")}</tbody></table></div><p class="muted">The five ${esc(d.base)} perpetuals with the most open interest. An LP holds ${esc(d.base)} while in range, and a short here offsets that exposure. Positive funding is paid to shorts each funding interval. The right hedge size depends on the range; this table is for information.</p>`
       : `<p class="muted">CoinGecko lists no perpetual for ${esc(d.base)}, so there is no listed venue to hedge the ${esc(d.base)} side of this position.</p>`;
   }).catch((e) => { for (const id of ["peers", "hedge"]) { const el = document.getElementById(id); if (el) el.innerHTML = `<p class="muted">Could not load: ${esc(message(e))}</p>`; } });
 
@@ -517,7 +517,7 @@ export async function renderPool(address: string) {
         <p class="muted">${ranked.length} setups were tried with your deposit, fee and cost inputs. They are ranked on the first ${d1} days only; the last ${d2} days were kept back as a check.</p>
         <div class="notice info">The best setup on the first ${d1} days made ${signedPct(best.seen.netVsHodl)} against holding. On the ${d2} days it was not picked from, it made ${signedPct(best.unseen.netVsHodl)} and ranked ${unseenRank} of ${ranked.length}. ${beat} of ${ranked.length} setups beat holding on those days.</div>
         <div class="table-wrap"><table><thead><tr><th>Range</th><th>Rebalance</th><th>Assets after</th><th>Fees</th><th class="num">Net vs holding, first ${d1}d</th><th class="num">Next ${d2}d, unseen</th><th class="num">Rebalances</th><th></th></tr></thead><tbody>${shown.map((x, i) => { const w = describe(x.strategy); return `<tr><td>${widthText(x.width)}</td><td>${w.when}</td><td>${w.assets}</td><td>${w.fees}</td><td class="num ${tone(x.seen.netVsHodl)}">${signedPct(x.seen.netVsHodl)}</td><td class="num ${tone(x.unseen.netVsHodl)}">${signedPct(x.unseen.netVsHodl)}</td><td class="num">${x.seen.rebalances + x.unseen.rebalances}</td><td><button type="button" class="apply" data-i="${i}">Apply</button></td></tr>`; }).join("")}</tbody></table></div>
-        <p class="muted">Each period starts a fresh position at that period's first price. A setup that wins the first period and loses the second fitted the past rather than found something. Past results do not predict future ones.</p>`;
+        <p class="muted">Each period starts a fresh position at that period's first price. A setup that wins the first period and loses the second was probably fitted to noise. Past results do not predict future ones.</p>`;
       out.onclick = (e) => {
         const button = (e.target as Element).closest<HTMLButtonElement>("button.apply");
         if (!button) return;
@@ -583,7 +583,7 @@ export async function renderPool(address: string) {
         `Range: ${rangeText(Pa, Pb)}, centred on ${sig(P0, 6)}.`,
         `${liqText} Each simulated hour earns what a unit of liquidity earned in the real hour it copies: that hour's volume against that hour's pool liquidity.`,
         calNote(fk),
-        `Method: block bootstrap. Each simulated hour reuses a real hour's return, high-low span and volume from the last ${Math.round(hourly.length / 24)} days, in runs of 24 hours, so calm and wild stretches stay together. The window's average trend is removed: the forecast carries its volatility and volume, not its direction.`,
+        `Method: block bootstrap. Each simulated hour reuses a real hour's return, high-low span and volume from the last ${Math.round(hourly.length / 24)} days, in runs of 24 hours, so calm and wild stretches stay together. The window's average trend is removed, so the forecast keeps its volatility and volume but not its direction.`,
         `Volatility in that window: ${pct(f.sigma, 0)} a year. The random-walk figure assumes that volatility is constant; a gap between the two numbers means the history had fat tails or volatility that came in bursts.`,
         `Break-even fee APR is loss-versus-rebalancing for this range, about volatility squared / 8 for full range and higher the tighter the range. Fees below it lose to arbitrage on average.`,
         ...modelNotes(),
@@ -629,7 +629,7 @@ async function renderStock(p: PoolDetail, hourly: Candle[]) {
   $("session-table").innerHTML = `<thead><tr><th>Session</th><th class="num">Hours seen</th><th class="num">Share of volume</th><th class="num">Volume per hour</th><th class="num">Volatility, annualised</th></tr></thead><tbody>${Object.entries(agg).map(([k, [n, sq, vol]]) => `<tr><td>${label[k as Session]}</td><td class="num">${n}</td><td class="num">${pct(totalVol > 0 ? vol / totalVol : null, 0)}</td><td class="num">${n ? usd(vol / n) : "n/a"}</td><td class="num">${n > 1 ? pct(Math.sqrt((sq / n) * 8766), 0) : "n/a"}</td></tr>`).join("")}</tbody>`;
   const abs = gaps.map((g) => Math.abs(g[1]));
   $("gap-note").textContent = gaps.length
-    ? `Across ${gaps.length} weekends, the token's price in this pool at Monday's first regular hour differed from Friday's last by ${pct(abs.reduce((a, b) => a + b, 0) / abs.length, 2)} on average and ${pct(Math.max(...abs), 2)} at most. An LP holds through that move with no exchange open to hedge on. Sessions use New York time and ignore market holidays.`
+    ? `Across ${gaps.length} weekends, the token's price in this pool at Monday's first regular hour differed from Friday's last by ${pct(abs.reduce((a, b) => a + b, 0) / abs.length, 2)} on average and ${pct(Math.max(...abs), 2)} at most. LPs hold through that move while no exchange is open to hedge on. Sessions use New York time and ignore market holidays.`
     : "No complete weekend in this pool's history yet. Sessions use New York time and ignore market holidays.";
   try {
     const { assets } = await api<{ assets: StockAsset[] }>("/api/stocks");

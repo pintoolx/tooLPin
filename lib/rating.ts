@@ -36,10 +36,10 @@ export function grade(value: number, scale: ScaleId): Grade {
 
 export type DimensionId = "profit" | "income" | "price" | "flow";
 export const DIMENSIONS: Record<DimensionId, { name: string; asks: string }> = {
-  profit: { name: "Profitability", asks: "Did fees pay for the risk?" },
-  income: { name: "Income stability", asks: "Do fees arrive steadily, or in a few bursts?" },
-  price: { name: "Price risk", asks: "How hard does the price work against a position?" },
-  flow: { name: "Flow quality", asks: "Who trades here: people who need the swap, or people who know more?" },
+  profit: { name: "Profitability", asks: "Fees earned against the arbitrage loss." },
+  income: { name: "Income stability", asks: "How evenly fees arrive from day to day." },
+  price: { name: "Price risk", asks: "How much the price moves against a position." },
+  flow: { name: "Flow quality", asks: "How much of each fee LPs keep once the price settles." },
 };
 export interface Dimension { id: DimensionId; grade: Grade | null; scale: ScaleId; value: number | null; facts: [label: string, value: string][]; why?: string }
 export interface Check { level: "ok" | "note" | "caution" | "fail"; text: string }

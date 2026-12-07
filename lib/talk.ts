@@ -143,7 +143,7 @@ export async function talk(req: IncomingMessage, path: string, q: Record<string,
   if (!m || !p) throw new HttpError(404, "No such post.");
   const act = m[2];
   if (act === "report") {
-    if (p.wallet === me) throw new HttpError(400, "That is your own post: delete it instead.");
+    if (p.wallet === me) throw new HttpError(400, "You cannot report your own post. Delete it instead.");
     if (!p.reporters.has(me)) write({ t: "report", id: p.id, at: Date.now(), by: me });
   } else if (act === "delete") {
     if (p.wallet !== me) throw new HttpError(403, "Only its author can delete a post.");

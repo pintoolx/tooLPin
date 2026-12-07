@@ -11,7 +11,7 @@ const WIDTHS = [1, 2, 5, 10, 20];
 export function openPanel(p: PoolDetail, venuePage: string | null): string {
   const venue = p.chain.venue ?? p.dex.name, full = p.chain.kind === "full";
   return `<section class="panel" id="open"><span class="eyebrow">Position</span><h2>Open a position in this pool</h2>
-    ${p.opens ? `<p class="muted">Paid from one token you hold: part is swapped in this pool, the rest goes into ${full ? "the pool" : "a range around the price"}. tooLPin prepares the transaction and has Solana simulate it first; nothing moves until you sign it in your own wallet.</p>
+    ${p.opens ? `<p class="muted">You pay with one token. Part of it is swapped in this pool and the rest goes into ${full ? "the pool" : "a range around the price"}. tooLPin prepares the transaction and simulates it on Solana first; nothing moves until you sign in your own wallet.</p>
     <form class="backtest-form" id="open-form">
       <label class="field"><span class="eyebrow">Pay with</span><select name="pay">${[p.quote, p.base].map((t) => `<option value="${esc(t.mint)}">${esc(t.symbol)}</option>`).join("")}</select></label>
       <label class="field"><span class="eyebrow">Amount</span><input name="amount" type="number" min="0" step="any" inputmode="decimal" placeholder="0" required></label>

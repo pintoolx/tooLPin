@@ -18,15 +18,15 @@ export async function renderStart() {
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">tooLPin</span>
-      <h1>Fee APR is not what LPs keep. <span>tooLPin shows what is left.</span></h1>
-      <p>A pool's fee APR counts what liquidity providers are paid. It leaves out what they lose when the price moves and arbitrageurs trade against the pool at the old price. tooLPin measures both for every listed Solana pool, grades each pool S to F, and checks your own positions. It holds no one's keys and no LP's tokens: each transaction it prepares, to open a position on ten venues or move an Orca one, is signed in your own wallet. <a href="#/method">How the numbers are checked</a>.</p>
+      <h1>What Solana LPs earn <span>after arbitrage.</span></h1>
+      <p>Fee APR shows what a pool pays its LPs. It does not show what they lose when the price moves and arbitrageurs trade against the pool at a stale price. tooLPin measures both for every listed Solana pool, grades each pool from S to F, and checks the positions in your wallet. It can prepare a transaction to open a position on ten venues or move an Orca position, and you sign it in your own wallet. tooLPin never holds an LP's keys or funds. <a href="#/method">How the numbers are checked</a>.</p>
     </section>
     <section class="panel example" id="start-example"><span class="eyebrow">A live example</span><p class="muted">Loading today's pools…</p></section>
     <section class="paths">
       <article class="panel path">
         <span class="eyebrow">I already provide liquidity</span>
         <h2>Check my positions</h2>
-        <p class="muted">Each position in your wallet on Orca, Raydium, Byreal, PancakeSwap, Meteora and PumpSwap: in range or not, what it earns a day, what arbitrage takes, and whether a better pool exists. An Orca position can be moved back around the price from there.</p>
+        <p class="muted">Lists every position your wallet holds on Orca, Raydium, Byreal, PancakeSwap, Meteora and PumpSwap, with its range status, daily fees, daily arbitrage cost and any better-rated pool for the pair. Orca positions can be re-centred from there.</p>
         <div class="actions">${mine ? `<a class="primary" href="#/wallet/${esc(mine)}">See my positions</a><a href="#/wallet">Use another wallet</a>` : `<a class="primary" href="#/wallet">Connect a wallet</a>`}</div>
       </article>
       <article class="panel path">
@@ -38,19 +38,19 @@ export async function renderStart() {
       <article class="panel path">
         <span class="eyebrow">I follow the market</span>
         <h2>Market today</h2>
-        <p class="muted">Where LP fees were paid in the last day, which pools pay for their risk, dollar pairs, tokenized stocks off their reference, and every listed pool with its grade.</p>
+        <p class="muted">The pools that paid LPs the most in the last 24 hours, the ones whose fees beat their arbitrage loss, dollar pairs, tokenized stocks away from their reference price, and every listed pool with its grade.</p>
         <div class="actions"><a class="secondary" href="#/market">Open market today</a><a class="secondary" href="#/protocols">By protocol</a></div>
       </article>
       <article class="panel path">
-        <span class="eyebrow">I would rather ask</span>
-        <h2>Let the analyst plan it</h2>
-        <p class="muted">An AI analyst screens pools, backtests ranges and checks its own pick on days it did not see. Pick a goal to start from:</p>
+        <span class="eyebrow">I want a plan</span>
+        <h2>Ask the AI analyst</h2>
+        <p class="muted">It screens pools, backtests ranges and re-tests its pick on days it did not use to choose it. Start from one of these goals:</p>
         <ul class="presets">${PRESETS.map(([label, q]) => `<li><a href="#/analyst?${q}">${esc(label)}</a></li>`).join("")}</ul>
       </article>
     </section>
     <section class="panel strip">
-      <p><strong>Run a token?</strong> Pay a pool's LPs by the second, in proportion to their liquidity at the price. <a href="#/incentives">Start an incentive</a></p>
-      <p id="start-talk"><strong>Talk:</strong> <span class="muted">every pool page has a thread.</span> <a href="#/talk">All posts</a></p>
+      <p><strong>For token teams:</strong> pay a pool's LPs a reward on top of fees, split by their liquidity at the price. <a href="#/incentives">Start an incentive</a></p>
+      <p id="start-talk"><strong>Talk:</strong> <span class="muted">each pool page has a discussion thread.</span> <a href="#/talk">All posts</a></p>
     </section>`;
   latestPost();
   let pools: TopPool[], risk: Record<string, PoolRisk>;
@@ -70,11 +70,11 @@ function example(pools: TopPool[], risk: Record<string, PoolRisk>) {
   $("start-example").innerHTML = `
     <span class="eyebrow">A live example: ${esc(p.name)} on ${esc(venue(p))}</span>
     <div class="steps">
-      <div><span class="eyebrow">1. What it shows</span><div class="big">${pct(p.feeApr24h, 0)}</div><p class="muted">fee APR, last 24 hours: ${usd(lpFees(p))} paid to LPs on ${usd(p.tvlUsd)} TVL.</p></div>
-      <div><span class="eyebrow">2. What it leaves out</span><div class="big bad">$${back.toFixed(2)}</div><p class="muted">paid back in fees for every $1 its LPs lost to arbitrage over the last ${r.days >= 90 ? 90 : r.days} days, with liquidity at the price.</p></div>
-      <div><span class="eyebrow">3. The verdict</span><div class="big">${ratingCell(r, true, "")}</div><p class="muted">Fees covered ${pct(back, 0)} of what arbitrage took. The grade weighs that with three other measures, each on a fixed scale you can read.</p></div>
+      <div><span class="eyebrow">1. Fee APR</span><div class="big">${pct(p.feeApr24h, 0)}</div><p class="muted">last 24 hours: ${usd(lpFees(p))} paid to LPs on ${usd(p.tvlUsd)} TVL.</p></div>
+      <div><span class="eyebrow">2. Fees per $1 lost to arbitrage</span><div class="big bad">$${back.toFixed(2)}</div><p class="muted">paid back in fees for every $1 its LPs lost to arbitrage over the last ${r.days >= 90 ? 90 : r.days} days, with liquidity at the price.</p></div>
+      <div><span class="eyebrow">3. Rating</span><div class="big">${ratingCell(r, true, "")}</div><p class="muted">Fees covered ${pct(back, 0)} of the arbitrage loss. The grade combines this with three other measures, each on a fixed, published scale.</p></div>
     </div>
-    <div class="actions"><a class="primary" href="#/pool/${esc(p.address)}">See why in this pool</a><a class="secondary" href="#/pool/${esc(p.address)}?range=0.1&days=30&run=1">Backtest $10,000 in it</a></div>`;
+    <div class="actions"><a class="primary" href="#/pool/${esc(p.address)}">Open this pool</a><a class="secondary" href="#/pool/${esc(p.address)}?range=0.1&days=30&run=1">Backtest $10,000 in it</a></div>`;
 }
 
 function finder(pools: TopPool[], risk: Record<string, PoolRisk>) {

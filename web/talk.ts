@@ -6,7 +6,7 @@ import { inWallet, savedWallet, signText } from "./wallet.js";
 
 type Talk = { me: TalkMe; posts: Post[] };
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
-const RULES = "Plain text, up to 500 characters, no links. Posts are their authors' own views, not advice; tooLPin may hide any post, and a post reported by three wallets folds until a moderator looks.";
+const RULES = "Plain text, up to 500 characters, no links. Posts are the authors' own views and are not advice. tooLPin may hide any post, and a post reported by three wallets is folded until a moderator reviews it.";
 
 async function post<T>(path: string, body: object = {}): Promise<T> {
   const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -62,7 +62,7 @@ async function signIn(owner: string) {
 }
 
 /** The thread at the foot of a pool's page. */
-export const talkPanel = () => `<section class="panel" id="talk"><span class="eyebrow">Talk</span><h2>What people say about this pool</h2>
+export const talkPanel = () => `<section class="panel" id="talk"><span class="eyebrow">Talk</span><h2>Discussion</h2>
   <p class="muted">Beside each post, tooLPin shows the author's position in this pool, read from Solana when it was posted. ${RULES}</p>
   <div id="talk-compose"></div><div id="talk-list" class="posts"><p class="muted">Loading posts…</p></div>
   <p><a href="#/talk">Posts from every pool</a></p></section>`;
@@ -73,7 +73,7 @@ export async function wireTalk(pool: string, closed = false) {
     let t: Talk;
     try { t = await api<Talk>(`/api/talk?pool=${pool}`); } catch (e) { if (here()) $("talk-list").innerHTML = `<p class="muted">Could not load posts: ${esc(message(e))}</p>`; return; }
     if (!here()) return;
-    $("talk-list").innerHTML = t.posts.map((p) => postHtml(p, t.me, false)).join("") || `<p class="muted">No posts yet.${closed ? "" : " Be the first: LPs in this pool get a stamp that says so."}</p>`;
+    $("talk-list").innerHTML = t.posts.map((p) => postHtml(p, t.me, false)).join("") || `<p class="muted">No posts yet.${closed ? "" : " Posts by LPs in this pool are marked as such."}</p>`;
     compose(t.me);
   }
   function compose(me: TalkMe) {
@@ -83,8 +83,8 @@ export async function wireTalk(pool: string, closed = false) {
       const apps = owner ? null : inWallet(location.href);
       box.innerHTML = owner
         ? `<div class="actions"><button type="button" class="primary" id="talk-signin">Sign in as ${esc(short(owner))} to post</button></div>
-           <p class="muted" id="talk-status" role="status">Your wallet signs a short message: no transaction, no fee. Your address and your position in each pool you post in, as a size band, then show beside your posts. Hardware wallets cannot sign messages yet.</p>`
-        : `<p class="muted">${apps ? `This browser holds no wallet. To post, open this page in ${apps}.` : `<a href="#/wallet">Connect a wallet</a> to post.`} Reading needs nothing.</p>`;
+           <p class="muted" id="talk-status" role="status">Your wallet signs a short message. It is not a transaction and costs nothing. Your posts then show your address and the size band of your position in that pool. Hardware wallets cannot sign messages yet.</p>`
+        : `<p class="muted">${apps ? `This browser holds no wallet. To post, open this page in ${apps}.` : `<a href="#/wallet">Connect a wallet</a> to post.`} Anyone can read.</p>`;
       if (owner) $("talk-signin").onclick = async () => {
         ($("talk-signin") as HTMLButtonElement).disabled = true;
         try { await signIn(owner); paint(); }
@@ -117,7 +117,7 @@ export async function renderTalk() {
     <section class="page-head">
       <span class="eyebrow">Talk</span>
       <h1>What LPs <span>are saying.</span></h1>
-      <p>The newest posts from every pool's thread. Each carries its author's position in that pool, read from Solana by tooLPin when it was posted, so you can tell talk from people with money in the pool. To post, open a pool and sign in with your wallet at the foot of its page.</p>
+      <p>The newest posts from every pool's thread. Each post shows the author's position in that pool, read from Solana when it was posted. To post, open a pool and sign in with your wallet at the bottom of its page.</p>
     </section>
     <section class="panel">${owner ? `<label class="field check"><input type="checkbox" id="talk-mine"> Only pools ${esc(short(owner))} holds</label>` : ""}<div id="talk-feed" class="posts"><p class="muted">Loading posts…</p></div><p class="muted">${RULES}</p></section>`;
   let held: Set<string> | null = null;

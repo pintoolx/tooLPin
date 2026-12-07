@@ -39,16 +39,16 @@ function show(e: AgentEvent) {
     $<HTMLDetailsElement>("an-trace-panel").open = false;
     $("an-trace-title").textContent = `What it did: ${e.calls} tool call${e.calls === 1 ? "" : "s"} in ${e.seconds} seconds`;
     const evidence = (id: string, s: Step) => `<div class="evidence"><h3><span class="chip">${esc(id)}</span> ${esc(s.label)}</h3><dl class="kv">${s.figures.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${s.link ? `<a href="${esc(s.link)}">${s.link.startsWith("#/wallet") ? "Open the wallet's positions" : "Open this on the pool page"}</a>` : ""}</div>`;
-    const removed = `<p class="muted">This passage was removed: it contained a figure that none of its cited results supports.</p>`;
+    const removed = `<p class="muted">Removed: this text had a number that its cited results do not support.</p>`;
     const card = (x: BriefItem, tag: string) => `<article class="panel pick"><span class="eyebrow">${tag}</span><h2><a href="#/pool/${esc(x.address)}">${esc(x.pool)}</a> <span class="chip">${esc(x.venue)}</span></h2>
       ${x.why ? `<p>${esc(x.why)}</p>` : removed}${x.watch ? `<p class="muted"><strong>What would change this:</strong> ${esc(x.watch)}</p>` : ""}
       <div class="evidence-list">${x.evidence.map((id) => (steps[id] ? evidence(id, steps[id]) : "")).join("") || `<p class="muted">No result was cited for this, so no figures are shown.</p>`}</div></article>`;
     $("an-brief").innerHTML = `<section class="panel"><span class="eyebrow">Brief</span><h2>${brief.headline ? esc(brief.headline) : "The analyst's findings"}</h2>
-        <p class="muted">${e.calls} tool calls in ${e.seconds} seconds, planned by ${esc(e.model)}. Every figure below is printed from tooLPin's own results; the model wrote the reasoning and chose what to run. Opening a result reruns it on the pool page with the same settings, so its figures can shift slightly as new candles arrive.${brief.removed ? ` ${brief.removed} passage${brief.removed === 1 ? " was" : "s were"} removed for containing a figure no cited result supports.` : ""}</p>
-        ${brief.picks.length ? "" : `<div class="notice info">The analyst found no pool that fits this goal. That is a result too: see what it looked at below.</div>`}</section>
+        <p class="muted">${e.calls} tool calls in ${e.seconds} seconds, planned by ${esc(e.model)}. Every number below comes from tooLPin's tool results; the model chose which tools to run and wrote the text. Opening a result reruns it on the pool page with the same settings, so its figures can shift slightly as new candles arrive.${brief.removed ? ` ${brief.removed} passage${brief.removed === 1 ? " was" : "s were"} removed for containing a figure no cited result supports.` : ""}</p>
+        ${brief.picks.length ? "" : `<div class="notice info">No pool fits this goal. The pools it checked are listed below.</div>`}</section>
       ${brief.picks.map((x, i) => card(x, `Fits the goal · ${i + 1}`)).join("")}
       ${brief.passed.map((x) => card(x, "Looked at and set aside")).join("")}
-      ${brief.caveats.length ? `<section class="panel"><span class="eyebrow">Limits</span><h2>What this analysis cannot tell you</h2><ul class="assume">${brief.caveats.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
+      ${brief.caveats.length ? `<section class="panel"><span class="eyebrow">Limits</span><h2>Limits of this analysis</h2><ul class="assume">${brief.caveats.map((c) => `<li>${esc(c)}</li>`).join("")}</ul>
         <p class="muted">Past data and simulations, not a prediction. Not financial advice.</p></section>` : ""}`;
   } else {
     $("an-brief").innerHTML = `<div class="notice">${esc(e.message)}</div>`;
@@ -59,7 +59,7 @@ function sync() {
   if (!mounted()) return;
   $("an-run").hidden = run.busy;
   $("an-stop").hidden = !run.busy;
-  $("an-status").textContent = run.busy ? "Working. A run takes one to three minutes; you can open results as they arrive and come back." : run.error || (run.kept ? `This brief was kept in this browser from ${new Date(run.kept).toLocaleString()}. Its figures are from then; run again for today's.` : "");
+  $("an-status").textContent = run.busy ? "Running. A run takes 1 to 3 minutes. You can open results as they arrive and come back to this page." : run.error || (run.kept ? `This brief was kept in this browser from ${new Date(run.kept).toLocaleString()}. Its figures are from then; run again for today's.` : "");
 }
 
 async function start() {
@@ -94,8 +94,8 @@ export async function renderAnalyst() {
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">Analyst</span>
-      <h1>State a goal. <span>Watch it get checked.</span></h1>
-      <p>An AI analyst plans its own way through this site's tools: it screens pools, reads their facts, backtests ranges and strategies, checks whether a good result survives days it was not picked on, and simulates what could come next. Every figure in its brief is printed from those results. The model writes the reasoning, never the numbers.</p>
+      <h1>An AI analyst <span>for your LP plan.</span></h1>
+      <p>The analyst uses this site's tools in the order it chooses. It screens pools, reads their data, backtests ranges and strategies, re-tests good results on days it did not use to pick them, and runs forecasts. Every number in its brief is copied from those tool results; the model writes only the explanation.</p>
     </section>
     <section class="panel">
       <form class="backtest-form" id="an-form">

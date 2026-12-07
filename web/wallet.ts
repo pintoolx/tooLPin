@@ -85,8 +85,8 @@ export async function renderWallet(address?: string) {
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">My positions</span>
-      <h1>${esc(short(address))} <span>as an LP.</span></h1>
-      <p>Every LP position this wallet holds on Orca, Raydium, Byreal, PancakeSwap, Meteora and PumpSwap, valued at today's on-chain price, with what each one earns and risks. Read from Solana; nothing is stored about the wallet unless it posts in a pool's thread. An Orca position can be moved to a new range from here: tooLPin prepares the transaction and the wallet signs it.</p>
+      <h1>${esc(short(address))} <span>LP positions.</span></h1>
+      <p>Every LP position this wallet holds on Orca, Raydium, Byreal, PancakeSwap, Meteora and PumpSwap, valued at today's on-chain price. Positions are read from Solana, and nothing about the wallet is stored unless it posts in a thread. Orca positions can be moved to a new range here; tooLPin prepares the transaction and the wallet signs it.</p>
       <div class="actions">${mine ? `<button type="button" class="secondary" id="wallet-off">Disconnect</button>` : `<button type="button" class="secondary" id="wallet-keep">Remember this wallet here</button><a href="#/wallet">Use another wallet</a>`}<a href="#/analyst?wallet=${esc(address)}">Ask the analyst about these positions</a></div>
     </section>
     <section class="summary" id="wallet-stats"></section>
@@ -162,12 +162,12 @@ function renderConnect() {
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">My positions</span>
-      <h1>Is your liquidity <span>earning its keep?</span></h1>
-      <p>Connect a wallet to see each LP position it holds: whether it is in range, what it earns a day at today's volume, what it is likely losing to arbitrage, and whether a better-rated pool for the same pair exists.</p>
+      <h1>Check your <span>LP positions.</span></h1>
+      <p>Connect a wallet to see each of its LP positions: whether it is in range, its daily fees at today's volume, its expected loss to arbitrage, and whether a better-rated pool exists for the same pair.</p>
     </section>
     <section class="panel">
       <h2>Connect</h2>
-      <p class="muted">Connecting only reads the wallet's address. A signature is asked for only when you choose to send a transaction you prepared here: opening a position, or moving one of yours.</p>
+      <p class="muted">Connecting only reads your address. You are asked to sign only when you send a transaction prepared here, such as opening or moving a position.</p>
       <div class="actions" id="wallet-picks">${found.map((w, i) => `<button type="button" class="primary" data-i="${i}"><img src="${esc(w.icon)}" alt="" width="20" height="20"> ${esc(w.name)}</button>`).join("") || `<span class="muted">${none}</span>`}</div>
       <p class="muted" id="wallet-error" role="status"></p>
       <form class="filters" id="wallet-form">

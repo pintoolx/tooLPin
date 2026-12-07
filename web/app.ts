@@ -28,7 +28,7 @@ function poolRow(p: Pool, risk: PoolRisk | undefined, pending: string, extra = "
 }
 
 const POOL_HEAD = (last: string) => `<thead><tr><th>Pool</th><th class="num">Rating</th><th>LP model</th><th class="num">Fee tier</th><th class="num">TVL</th><th class="num">24h volume</th><th class="num">Turnover</th><th class="num">Fee APR, 24h</th><th class="num">${last}</th></tr></thead>`;
-const APR_NOTE = `Fee APR is the pool-wide average over the last 24 hours: volume x fee tier x LP share / TVL, annualised. One day is not a forecast, and a concentrated position earns more or less than the average depending on its range. Fee tiers are read from each pool's Solana account, as CoinGecko does not carry them; an asterisk marks a tier that is assumed or not cross-checked.`;
+const APR_NOTE = `Fee APR is the pool-wide average for the last 24 hours: volume x fee tier x LP share / TVL, annualised. It is not a forecast, and a concentrated position earns more or less depending on its range. Fee tiers are read from each pool's Solana account because CoinGecko does not provide them; an asterisk marks a tier that is assumed or not cross-checked.`;
 
 function openRows(root: HTMLElement) {
   root.querySelectorAll<HTMLElement>("tr[data-pool]").forEach((tr) => {
@@ -49,8 +49,8 @@ async function renderPools() {
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">All pools</span>
-      <h1>Every Solana pool, <span>seen as an LP position.</span></h1>
-      <p>Screen pools across every Solana DEX CoinGecko tracks, then open one for its data, a range backtest and a forecast. tooLPin holds no one's keys and no LP's tokens: each transaction it prepares, to open a position or move one, is signed in your own wallet.</p>
+      <h1>All Solana pools <span>CoinGecko tracks.</span></h1>
+      <p>Filter pools across every Solana DEX on CoinGecko, then open one for its data, a range backtest and a forecast. tooLPin never holds an LP's keys or funds; you sign every transaction in your own wallet.</p>
     </section>
     <section class="panel">
       <div class="panel-head"><h2>Pools</h2><span class="muted">Market data by CoinGecko, refreshed every minute</span></div>
@@ -100,15 +100,15 @@ async function renderStocks() {
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">Tokenized stocks</span>
-      <h1>Stocks on Solana, <span>from the LP's side.</span></h1>
-      <p>Pools of tokenized stocks, ETFs and commodities that accept public liquidity, each priced against a reference. The stock market closes; these pools do not, and that gap is the LP's risk.</p>
+      <h1>Tokenized stock pools <span>on Solana.</span></h1>
+      <p>Pools of tokenized stocks, ETFs and commodities that accept public liquidity, each compared with a reference price. These pools trade around the clock while the stock market closes, so LPs carry the risk of a price gap when it reopens.</p>
     </section>
     <section class="summary" id="stock-summary"></section>
     <p class="muted" id="stocks-status" role="status">Loading tokenized assets… the first load reads about 60 assets and takes a few seconds.</p>
     <div class="view" id="stock-list"></div>
     <section class="panel">
       <h2>How to read this</h2>
-      <p class="muted">Premium is the token's price in the Solana pool against the reference. The reference is the index price of the deepest perpetual CoinGecko lists for the asset, and CoinGecko's aggregate tokenized price when there is no perpetual. Neither is the exchange's official close. Outside US market hours the reference itself can drift, so read weekend premiums as "how far the pool has moved since the close", not as free money. Funding is the perpetual's current rate: the running cost or income of hedging the stock side with a short. ${APR_NOTE}</p>
+      <p class="muted">Premium is the token's price in the Solana pool against the reference. The reference is the index price of the deepest perpetual CoinGecko lists for the asset, and CoinGecko's aggregate tokenized price when there is no perpetual. Neither is the exchange's official close. Outside US market hours the reference itself can drift, so a weekend premium shows how far the pool has moved since the close. Funding is the perpetual's current rate, which is the cost or income of hedging the stock with a short. ${APR_NOTE}</p>
     </section>`;
   const status = $("stocks-status");
   try {
@@ -125,7 +125,7 @@ async function renderStocks() {
     $("stock-list").innerHTML = assets.map((a, i) => `
       <details class="panel"${i < 3 ? " open" : ""}>
         <summary class="asset-head">
-          <h2>${esc(a.symbol)} <span>${esc(a.name)} · ${esc(a.type)} · ${lpable(a).length} pools open to LPs, ${usd(lpable(a).reduce((t, p) => t + (p.tvlUsd || 0), 0))} TVL</span></h2>
+          <h2>${esc(a.symbol)} <span>${esc(a.name)} · ${esc(a.type)} · ${lpable(a).length} pool${lpable(a).length === 1 ? "" : "s"} open to LPs, ${usd(lpable(a).reduce((t, p) => t + (p.tvlUsd || 0), 0))} TVL</span></h2>
           <div class="asset-facts">
             <span>Reference <strong>${usd(a.reference)}</strong> (${esc(a.referenceSource)})</span>
             ${a.perp ? `<span>Funding <strong class="${tone(a.perp.fundingPct)}">${ok(a.perp.fundingPct) ? a.perp.fundingPct.toFixed(4) + "%" : "n/a"}</strong></span><span>Perp open interest <strong>${usd(a.perp.openInterestUsd)}</strong></span>` : "<span>No perpetual listed: no hedge reference</span>"}

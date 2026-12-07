@@ -41,8 +41,8 @@ export async function renderHome() {
   app.innerHTML = `
     <section class="page-head">
       <span class="eyebrow">Market today</span>
-      <h1>Solana liquidity today, <span>from the LP's side.</span></h1>
-      <p>Where fees are being paid, which pools stand out, and what to check before providing liquidity. Open any pool for its data, a strategy backtest and a forecast. tooLPin holds no one's keys and no LP's tokens: each transaction it prepares, to open a position or move one, is signed in your own wallet.</p>
+      <h1>Today's Solana pools, <span>ranked for LPs.</span></h1>
+      <p>Which pools paid LPs the most in the last 24 hours, which ones covered their arbitrage loss, and how their grades changed. Open any pool for its data, a backtest and a forecast. tooLPin never holds an LP's keys or funds; you sign every transaction in your own wallet.</p>
     </section>
     <section class="summary" id="home-stats"></section>
     <p class="muted" id="home-status" role="status">Loading pools…</p>
@@ -54,8 +54,8 @@ export async function renderHome() {
       <label class="field check"><input type="checkbox" id="home-lp"${view.lpOnly ? " checked" : ""}> Only pools open to LPs</label>
       <div class="table-wrap"><table class="rows" id="home-table" aria-labelledby="home-title"></table></div>
       <div class="actions" id="home-more"></div>
-      <p class="muted">Rating: S is best, F worst. Every pool in this table is rated in the background and again each day; any other pool is rated when its page is opened. Four grades (did fees pay for the risk, do they arrive steadily, how hard the price works against a position, who is trading) are each read off a fixed scale and worth points (S 5 down to F 0); the overall one comes from their total (17 of 20 is S, 14 A, 11 B, 8 C, 5 D), never more than two letters above the weakest, and S only when every grade is A or better; hover a grade for the four, open the pool for the figures behind them. An opinion from the last 90 days, not advice.</p>
-      <p class="muted">Listed tokens only, at least $100K TVL, ranked from CoinGecko's 24-hour volume. LP fees are volume x fee tier x the share of the fee that goes to LPs, with the fee tier read from each pool's Solana account. Fee yield is those fees as a yearly rate on TVL: a pool-wide average over the chosen window, not a forecast and not what one range earns. Fees per $1 lost compares 90 days of those fees with what arbitrage took from liquidity at the price; the pool page shows how it is worked out. Click a column to sort. <a href="#/pools">Search every Solana pool</a></p>
+      <p class="muted">Ratings run from S (best) to F. Pools in this table are rated in the background and again each day; other pools are rated when their page is opened. Each pool gets four grades: profitability, income stability, price risk and flow quality. Each grade comes from a fixed scale and is worth 5 points for S down to 0 for F. The total out of 20 sets the overall grade (S from 17, A 14, B 11, C 8, D 5). The overall grade can be at most two letters above the weakest one, and S needs every grade at A or better. Hover a grade to see all four, or open the pool for the figures. Ratings cover the last 90 days and are not advice.</p>
+      <p class="muted">Listed tokens only, at least $100K TVL, ranked by CoinGecko's 24-hour volume. LP fees are volume x fee tier x LPs' share of the fee, with the fee tier and share read from each pool's Solana account. Fee yield is those fees as a yearly rate on TVL. It is a pool-wide average for the chosen window, and a single range can earn more or less. Fees per $1 lost compares 90 days of fees with what arbitrage took from liquidity at the price; each pool page shows the calculation. Click a column to sort. <a href="#/pools">Search every Solana pool</a></p>
     </section>`;
   const status = $("home-status"), table = $("home-table");
   let pools: TopPool[], risk: Record<string, PoolRisk>, before: Before | null;
@@ -87,8 +87,8 @@ export async function renderHome() {
   $("home-boards").innerHTML =
     board("board-fees", "Most fees paid to LPs", boardRows([...open].sort(desc(lpFees)), (p) => usd(lpFees(p))), "Dollars paid to LPs in the last 24 hours.") +
     board("board-risk", "Best paid for the risk", done ? boardRows(open.filter((p) => !p.tags.includes("dollar") && ok(paid(p)) && risk[p.address].days >= 30).sort(desc(paid)), paidCell) : `<li class="muted">Being worked out in the background. Reload in a few minutes.</li>`,
-      `Fees earned for each $1 lost to arbitrage by liquidity at the price, over 90 days. Above $1, fees outran the loss. Dollar pairs are left out: their price barely moves.${done < open.length ? ` Worked out for ${done} of ${open.length} pools so far.` : ""}`) +
-    board("board-dollar", "Dollar pairs", boardRows(open.filter((p) => p.tags.includes("dollar")).sort(desc(feeYield)), (p) => pct(feeYield(p), 0)), "Both tokens priced within 1% of $1: little price risk, so the fee yield is most of the story.") +
+      `Fees earned for each $1 that liquidity at the price lost to arbitrage, over 90 days. Above $1, fees beat the loss. Dollar pairs are left out because their price barely moves.${done < open.length ? ` Calculated for ${done} of ${open.length} pools so far.` : ""}`) +
+    board("board-dollar", "Dollar pairs", boardRows(open.filter((p) => p.tags.includes("dollar")).sort(desc(feeYield)), (p) => pct(feeYield(p), 0)), "Both tokens trade within 1% of $1, so price risk is small and fee yield matters most.") +
     board("board-stocks", "Tokenized stocks off their reference", `<li class="muted">Loading…</li>`, "") +
     moves(pools, risk, before);
   api<{ assets: StockAsset[] }>("/api/stocks").then(({ assets }) => {

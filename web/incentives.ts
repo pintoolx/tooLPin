@@ -21,7 +21,7 @@ function state(c: CampaignView) {
 }
 const yearly = (c: CampaignView) => (c.priceUsd && c.tvlUsd ? ((Number(c.perWeek) / 10 ** c.decimals) * c.priceUsd * (365 / 7)) / c.tvlUsd : null);
 const weekly = (c: CampaignView) => `${units(c.perWeek, c.decimals)} ${esc(c.symbol)} a week${c.priceUsd ? ` (${usd((Number(c.perWeek) / 10 ** c.decimals) * c.priceUsd)})` : ""}`;
-const HOW = `The farm is Kamino's audited farms program. The sponsor's reward sits in the farm and streams by the second, split by stake. tooLPin's key may set each LP's stake and nothing else: it sets it to the LP's liquidity at the current price, measured from Solana about every 10 minutes, and only from a reading in which every position adds up to the pool's own total and the price did not move. A reward can only go to the LP's own token account.`;
+const HOW = `Rewards are held and paid by Kamino's audited farms program, split by stake every second. tooLPin's key can only set each LP's stake. It sets the stake to the LP's liquidity at the current price, measured on Solana about every 10 minutes. A reading is used only if all positions add up to the pool's total and the price did not move during it. Rewards can only be paid to the LP's own token account.`;
 
 async function post<T>(path: string, body: object = {}): Promise<T> {
   const res = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -65,14 +65,14 @@ function wireActs(root: HTMLElement, after: () => void) {
 }
 
 // ---- The pool page's panel, above "Open a position"
-export const incentivePanel = () => `<section class="panel" id="incentives"><span class="eyebrow">Incentives</span><h2>Is a sponsor paying LPs extra here?</h2><div id="inc-body"><p class="muted">Reading…</p></div></section>`;
+export const incentivePanel = () => `<section class="panel" id="incentives"><span class="eyebrow">Incentives</span><h2>Sponsor rewards</h2><div id="inc-body"><p class="muted">Reading…</p></div></section>`;
 export async function wireIncentives(pool: string) {
   const owner = savedWallet(), box = $("inc-body");
   async function paint() {
     try {
       const cs = await api<CampaignView[]>(`/api/incentives?pool=${pool}${owner ? `&owner=${owner}` : ""}`);
       const start = `<a href="#/incentives?pool=${esc(pool)}">Start an incentive on this pool</a>`;
-      if (!cs.length) { box.innerHTML = `<p class="muted">No. ${start}: your reward streams to its LPs, in proportion to their liquidity at the price.</p>`; return; }
+      if (!cs.length) { box.innerHTML = `<p class="muted">None running. ${start}; the reward is split among its LPs by their liquidity at the price.</p>`; return; }
       const live = cs.find((c) => ["Live", "Starts soon"].includes(state(c)));
       if (live && !document.getElementById("inc-chip")) {
         app.querySelector(".pool-title")?.insertAdjacentHTML("beforeend", `<button type="button" class="chip accent" id="inc-chip">Incentive: ${units(live.perWeek, live.decimals)} ${esc(live.symbol)}/week</button>`);
@@ -103,7 +103,7 @@ export async function walletIncentives(owner: string) {
   const paint = (list: CampaignView[]) => {
     const mine = list.filter((c) => c.mine);
     box.hidden = !mine.length;
-    box.innerHTML = `<span class="eyebrow">Incentives</span><h2>What sponsors pay this wallet</h2>
+    box.innerHTML = `<span class="eyebrow">Incentives</span><h2>Sponsor rewards for this wallet</h2>
       ${mine.map((c) => `<div class="inc" data-farm="${esc(c.farm)}">
         <p><a href="#/incentive/${esc(c.farm)}"><strong>${esc(c.name)}</strong></a> · ${state(c)} · ${weekly(c)}</p>
         <p>Earned ${units(c.mine!.earned, c.decimals)} ${esc(c.symbol)}, of which ${units(c.mine!.unclaimed, c.decimals)} ${esc(c.symbol)} is yours to claim.</p>
@@ -119,9 +119,9 @@ export async function walletIncentives(owner: string) {
 export async function renderIncentives() {
   const pre = new URLSearchParams(location.hash.split("?")[1] ?? "").get("pool") ?? "";
   app.innerHTML = `
-    <section class="page-head"><span class="eyebrow">Incentives</span><h1>Rewards for <span>LPs, by the second.</span></h1>
-      <p>A sponsor, often a token's team, puts up a reward for a pool. It streams to the pool's LPs in proportion to their liquidity at the price, for as long as the sponsor sets. LPs need do nothing but provide liquidity, and claim when they like.</p></section>
-    <section class="panel"><span class="eyebrow">Campaigns</span><h2>Running and past</h2><div id="inc-list"><p class="muted">Reading…</p></div></section>
+    <section class="page-head"><span class="eyebrow">Incentives</span><h1>Extra rewards <span>for a pool's LPs.</span></h1>
+      <p>A sponsor, usually a token team, funds a reward for one pool. It is paid out every second to the pool's LPs in proportion to their liquidity at the current price, until the end date the sponsor sets. LPs do not need to sign up, and they can claim at any time.</p></section>
+    <section class="panel"><span class="eyebrow">Campaigns</span><h2>All campaigns</h2><div id="inc-list"><p class="muted">Reading…</p></div></section>
     <section class="panel" id="inc-start"><span class="eyebrow">Sponsor</span><h2>Start a campaign</h2>
       <form id="inc-form" class="backtest-form">
         <fieldset><legend class="eyebrow">Pool and reward</legend>
@@ -134,7 +134,7 @@ export async function renderIncentives() {
         <div class="actions"><button type="button" class="secondary" id="inc-quote">Check the pool</button></div>
         <div id="inc-plan"></div>
       </form>
-      <p class="muted">${HOW} You stay the farm's admin: you can stop it and take back what is not released, or replace tooLPin's key, at any time. Kamino's farms program charges nothing; your campaign runs under a global config of your own.</p>
+      <p class="muted">${HOW} You remain the farm's admin. At any time you can stop it and take back the unreleased reward, or replace tooLPin's key. Kamino charges no fee, and your campaign uses its own global config.</p>
     </section>`;
   api<CampaignView[]>("/api/incentives").then((cs) => {
     $("inc-list").innerHTML = !cs.length ? `<p class="muted">No campaign yet.</p>` : `<div class="table-wrap"><table><thead><tr><th>Pool</th><th>Reward</th><th>State</th><th>Ends</th><th class="num">Released</th><th class="num">LPs</th></tr></thead><tbody>
