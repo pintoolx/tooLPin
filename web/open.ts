@@ -4,7 +4,7 @@
 // signs after the wallet, as wallets ask of transactions with more than one signer; it never leaves the browser.
 import type { Open, PoolDetail } from "../lib/types.js";
 import { $, esc, message, pct, sig, usd } from "./util.js";
-import { b58, savedWallet, signAndSend, signOnly } from "./wallet.js";
+import { b58, inWallet, savedWallet, signAndSend, signOnly } from "./wallet.js";
 
 const WIDTHS = [1, 2, 5, 10, 20];
 
@@ -66,7 +66,13 @@ export function wireOpen(p: PoolDetail) {
   $("open-prepare").onclick = async () => {
     const owner = savedWallet();
     out.innerHTML = ""; ready = null;
-    if (!owner) { status.innerHTML = `<a href="#/wallet">Connect a wallet</a> first, then come back to this pool: the transaction is prepared for the wallet that will sign it.`; return; }
+    if (!owner) {
+      // On a phone with no wallet here, the pool opens in a wallet app's browser with the same amount and range.
+      const apps = inWallet(link());
+      status.innerHTML = apps ? `This browser holds no wallet. Open this pool, with this amount and range, in ${apps}, and prepare it there.`
+        : `<a href="#/wallet">Connect a wallet</a> first, then come back to this pool: the transaction is prepared for the wallet that will sign it.`;
+      return;
+    }
     if (!(Number(field("amount")) > 0)) { status.textContent = "Give an amount above zero."; return; }
     status.textContent = "Preparing and simulating on Solana…";
     try {

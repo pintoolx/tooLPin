@@ -15,6 +15,14 @@ window.addEventListener("wallet-standard:register-wallet", (e) => (e as CustomEv
 window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: registry }));
 const solanaWallets = () => wallets.filter((w) => w.chains.some((c) => c.startsWith("solana:")) && w.features["standard:connect"]);
 
+/** On a phone whose browser holds no wallet (X's and Telegram's in-app browsers among them), links that open `url` in a
+ *  wallet app's own browser, which does hold one; null elsewhere. Each wallet's documented `browse` deep link. */
+export function inWallet(url: string): string | null {
+  if (solanaWallets().length || !matchMedia("(pointer: coarse)").matches) return null;
+  const link = (prefix: string, name: string) => `<a href="${esc(`${prefix}${encodeURIComponent(url)}?ref=${encodeURIComponent(location.origin)}`)}">${name}</a>`;
+  return `${link("https://phantom.com/ul/browse/", "Phantom")}, ${link("https://solflare.com/ul/v1/browse/", "Solflare")} or ${link("https://backpack.app/ul/v1/browse/", "Backpack")}`;
+}
+
 const KEY = "toolpin.wallet", RANKS = "SABCDF";
 export const savedWallet = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
 function remember(address: string | null) {
@@ -142,10 +150,9 @@ async function send(owner: string, button: HTMLButtonElement) {
 
 function renderConnect() {
   const found = solanaWallets();
-  // A phone's own browser holds no wallet; the wallet apps carry a browser that does, opened by these links.
-  const inApp = (prefix: string) => `${prefix}${encodeURIComponent(location.href)}?ref=${encodeURIComponent(location.origin)}`;
-  const none = matchMedia("(pointer: coarse)").matches
-    ? `No Solana wallet found in this browser. On a phone, a wallet connects and signs inside its own app: open this page <a href="${esc(inApp("https://phantom.com/ul/browse/"))}">in Phantom</a> or <a href="${esc(inApp("https://solflare.com/ul/v1/browse/"))}">in Solflare</a>, or paste an address below.`
+  const apps = inWallet(location.href);
+  const none = apps
+    ? `No Solana wallet found in this browser. On a phone, a wallet connects and signs inside its own app: open this page in ${apps}, or paste an address below.`
     : "No Solana wallet found in this browser. Paste an address below instead.";
   app.innerHTML = `
     <section class="page-head">
@@ -155,7 +162,7 @@ function renderConnect() {
     </section>
     <section class="panel">
       <h2>Connect</h2>
-      <p class="muted">Connecting only reads the wallet's address. A signature is asked for in one place: when you choose to send a move you prepared for one of your own positions.</p>
+      <p class="muted">Connecting only reads the wallet's address. A signature is asked for only when you choose to send a transaction you prepared here: opening a position, or moving one of yours.</p>
       <div class="actions" id="wallet-picks">${found.map((w, i) => `<button type="button" class="primary" data-i="${i}"><img src="${esc(w.icon)}" alt="" width="20" height="20"> ${esc(w.name)}</button>`).join("") || `<span class="muted">${none}</span>`}</div>
       <p class="muted" id="wallet-error" role="status"></p>
       <form class="filters" id="wallet-form">
