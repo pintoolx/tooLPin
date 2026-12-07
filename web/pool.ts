@@ -140,6 +140,9 @@ export async function renderPool(address: string) {
         <dl class="kv">${sources.map(([, label, v]) => `<dt>${label}</dt><dd>${usd(moveCost(v, p))}</dd>`).join("") || "<dt>No liquidity estimate available</dt><dd>n/a</dd>"}</dl>
         ${ok(baseShare) ? `<p class="muted" style="margin-top:12px">Reserves: ${pct(baseShare, 0)} ${esc(p.base.symbol)}, ${pct(1 - baseShare, 0)} ${esc(p.quote.symbol)}</p><div class="bar" role="img" aria-label="Reserve split"><span style="width:${(baseShare * 100).toFixed(1)}%"></span><span style="width:${((1 - baseShare) * 100).toFixed(1)}%"></span></div>` : ""}
         <p class="muted">These are independent estimates of liquidity at the current price. The first one listed is used below. CoinGecko's depth figure is matched to this pool by pair and volume, not by address, so treat it as a rough check.</p></article>
+      ${p.community ? `<article class="panel"><span class="eyebrow">Community</span><h2>What GeckoTerminal's visitors say</h2>
+        <dl class="kv">${p.community.positive + p.community.negative > 0 ? `<dt>Votes</dt><dd>${p.community.positive.toFixed(0)}% positive, ${p.community.negative.toFixed(0)}% negative</dd>` : ""}<dt>Reported as suspicious</dt><dd>${p.community.reports.toLocaleString("en-US")} times</dd></dl>
+        <p class="muted">GeckoTerminal gives the votes as shares, not counts, so one vote can read 100%. <a href="https://www.geckoterminal.com/solana/pools/${esc(p.address)}" target="_blank" rel="noopener">Vote or report on GeckoTerminal</a>.</p></article>` : ""}
       ${p.tokens.map(health).join("")}
       ${v ? `<article class="panel wide"><span class="eyebrow">Cross-check</span><h2>Do the inputs agree with ${esc(v.source.replace(" API", ""))}'s own figures?</h2>
         <div class="table-wrap"><table><thead><tr><th>Last 24 hours</th><th class="num">CoinGecko + our fee model</th><th class="num">${esc(v.source)}</th><th class="num">Ours / theirs</th></tr></thead><tbody>

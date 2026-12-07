@@ -230,7 +230,7 @@ CoinGecko is the data source for everything market-related. The app uses these P
 | `/onchain/pools/megafilter` | The overview's listed pools holding at least $100K, and the screener: pools on every Solana DEX, filtered and sorted server-side |
 | `/onchain/search/pools` | Search by token, pair or pool address |
 | `/onchain/networks/solana/pools/{address}` | Pool page: price, TVL, volume by window, buy and sell volume, reserve composition |
-| `/onchain/networks/solana/pools/{address}/info` | Token health: holders, top-10 share, mint and freeze authority, GeckoTerminal score |
+| `/onchain/networks/solana/pools/{address}/info?include=pool` | Token health: holders, top-10 share, mint and freeze authority, GeckoTerminal score; and the pool's GeckoTerminal votes (as shares) and suspicious reports |
 | `/onchain/networks/solana/pools/{address}/ohlcv/{timeframe}` | Candles for charts, backtests and forecasts: 5-minute, 15-minute and hourly, in pool price and in USD |
 | `/onchain/networks/solana/pools/{address}/trades` | Recent trades: flow concentration, the trade tape, and liquidity implied by price impact |
 | `/onchain/networks/solana/pools/{address}/trades/range` | Past trades, to estimate what the pool's liquidity was on each sampled day of a backtest |

@@ -93,6 +93,12 @@ export async function screener(q: Record<string, string | undefined>): Promise<{
   return { pools, risk: known(pools) };
 }
 
+function community(info: any): PoolDetail["community"] {
+  const a = (info.included ?? []).find((x: any) => x.type === "pool")?.attributes;
+  const [positive, negative, reports] = [a?.sentiment_vote_positive_percentage, a?.sentiment_vote_negative_percentage, a?.community_sus_report].map((v) => Number(v) || 0);
+  return positive + negative + reports > 0 ? { positive, negative, reports } : null;
+}
+
 function tokenHealth(item: any): TokenHealth {
   const a = item.attributes;
   return {
@@ -166,7 +172,7 @@ export async function pool(address: string): Promise<PoolDetail> {
   const json = await cg(`${NET}/pools/${address}?include=base_token,quote_token,dex&include_volume_breakdown=true&include_composition=true`, 30);
   const [onChain] = await withChain([mapPool(json.data, index(json))]);
   const [info, recent, stockMints, depthNow, venue] = await Promise.all([
-    cg(`${NET}/pools/${address}/info`, 3600).catch(() => ({ data: [] })),
+    cg(`${NET}/pools/${address}/info?include=pool`, 3600).catch(() => ({ data: [] })),
     tradePages(`${NET}/pools/${address}/trades?per_page=300`, 3, 60).catch(() => []),
     rwaMints().catch(() => new Map<string, StockRef>()),
     depth(onChain).catch(() => null),
@@ -184,6 +190,7 @@ export async function pool(address: string): Promise<PoolDetail> {
     ...p,
     opens: !!p.chain.program && openable(p.chain.program),
     tokens: (info.data ?? []).map(tokenHealth),
+    community: community(info),
     stock: stockMints.get(p.base.mint) ?? stockMints.get(p.quote.mint) ?? null,
     stockSide: stockMints.has(p.base.mint) ? "base" : stockMints.has(p.quote.mint) ? "quote" : null,
     // Model check: what the venue itself reports for the same 24 hours.
@@ -328,7 +335,7 @@ export async function risk(address: string, known?: Pool): Promise<PoolRisk> {
   if (chain.feeRate == null) return none("needs a fee tier");
   const [{ candles: hourly }, sampled, info, stockMints] = await Promise.all([
     candles(address, "hour", "1", 90), tradeSamples(address, 90, quote.mint),
-    cg(`${NET}/pools/${address}/info`, 3600).catch(() => ({ data: [] })), rwaMints().catch(() => new Map<string, StockRef>()),
+    cg(`${NET}/pools/${address}/info?include=pool`, 3600).catch(() => ({ data: [] })), rwaMints().catch(() => new Map<string, StockRef>()),
   ]);
   const history = liquidityFrom(sampled, chain.feeRate);
   const days = Math.round(hourly.length / 24), samples = history.length;

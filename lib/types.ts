@@ -160,6 +160,8 @@ export interface PoolDetail extends Pool {
   /** Whether tooLPin prepares the opening of a position on this pool's venue. */
   opens: boolean;
   tokens: TokenHealth[];
+  /** GeckoTerminal visitors' votes on the pool, as shares (not counts), and how often it was reported as suspicious. */
+  community: { positive: number; negative: number; reports: number } | null;
   stock: StockRef | null;
   stockSide: "base" | "quote" | null;
   venue: (VenueStats & { modelLpFees24h: number | null }) | null;
