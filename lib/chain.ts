@@ -90,13 +90,15 @@ export async function programAccounts(program: string, filters: object[]): Promi
   return list.map((x: any) => ({ address: x.pubkey, account: { owner: program, data: Buffer.from(x.account.data[0], "base64") } }));
 }
 
-// Raydium CLMM pool layout, shared by its forks (Byreal, PancakeSwap v3 on Solana).
+// Raydium CLMM pool layout, shared by its forks (Byreal, PancakeSwap v3 on Solana). Byreal may set a pool's own fee
+// at 393 over its config's (checked by simulation on four pools on 2026-12-07, where the config's was 2x to 100x it).
 const raydiumClmm = (venue: string): Program => ({
   venue, kind: "clmm", config: (d) => key(d, 9),
   decode: (d, cfg) => ({
     mintA: key(d, 73), mintB: key(d, 105), tickSpacing: d.readUInt16LE(235),
     liquidity: u128(d, 237), sqrtPrice: u128(d, 253),
-    feeRate: cfg.readUInt32LE(47) / 1e6,
+    feeRate: ((venue === "Byreal CLMM" && d.readUInt32LE(393)) || cfg.readUInt32LE(47)) / 1e6,
+    ...(venue === "Byreal CLMM" && d[1096] & 0x10 ? { note: "Base fee read from the pool account. This pool's dynamic fee can add to it when the pool's price strays from the oracle's or a swap is large." } : {}),
     lpShare: 1 - cfg.readUInt32LE(43) / 1e6 - cfg.readUInt32LE(53) / 1e6,
   }),
 });

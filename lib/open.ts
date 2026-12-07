@@ -20,7 +20,7 @@ const ORCA_NFT_AUTH = "3axbTs2z5GBy6usVbNVoqEgZMng3vZvMnAoX29BFfwhr", RENT = "Sy
 const RAYDIUM_CLMM = "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK", BYREAL = "REALQqNEomY6cQGZJUGwywTBD2UmDT32rZcNnfxQ5N2", PANCAKE = "HpNfyc2Saw7RKkQd8nEL4khUcuPhQ7WwY1B2qjx8jxFq";
 const DLMM = "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo", DLMM_EVENTS = "D1ZN9Wj1fRSUQfCjhvnu1hqDMT7hzjzBBpi12nVniYD6";
 const CPMM = "CPMMoo8L3F4NbTegBCKVNunggL7H1ZpdTHKxQB5qKP1C", AMM_V4 = "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8", PUMPSWAP = "pAMMBay6oceH9fJKBRHGP5D4bD4sWpmSwMn52FMfXEA";
-const DAMM_V1 = "Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB", METEORA_VAULT = "24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi";
+const PYTH_PUSH = "pythWSnswVUd12oZpeFP8e9CVaEqJg25g1Vtc2biRsT", DAMM_V1 = "Eo7WjKq67rjJQSZxS6z3YkapzY3eMj6Xy8X5EQVn5UaB", METEORA_VAULT = "24Uqj9JCLxUeoC3hGfh5W3s9FM9uCHDS2SG3LYwBpyTi";
 const DAMM = "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG", DAMM_AUTHORITY = "HLnpSz9h2S4hiLQ43rnSD9XkcUThA7B8hQMKmDaiTLcC", DAMM_EVENTS = "3rmHSu74h1ZcmAisVcWerTCiRDQbUrBKmcwptYGjHfet";
 const BUDGET = "ComputeBudget111111111111111111111111111111";
 /** SetComputeUnitLimit. */
@@ -69,7 +69,11 @@ const raydium = (program: string, name: string) => async (pool: string, w: Buffe
       if (!now) throw new HttpError(502, "The pool account could not be read.");
       const d = now.data;
       if (d[389] & 0x11) throw new HttpError(400, "This pool is paused for new positions or for swaps.");
-      if (byreal && d[1096] & 0x10) throw new HttpError(400, "This Byreal pool charges a dynamic fee, and its swap needs price-oracle accounts tooLPin does not prepare yet. Open it on Byreal's own site.");
+      // A Byreal pool with its dynamic fee on swaps only through swap_v3_dyn, which reads each token's Pyth price at the
+      // address made from the feed id the pool holds (shard 0 of the push oracle), token 0's first whatever the
+      // direction. A stale price is not refused: the oracle's part of the fee is then left out. From simulations of
+      // both such listed pools on 2026-12-07; the deployed program is ahead of the public source.
+      const oracles: Ix["keys"] = byreal && d[1096] & 0x10 ? [1112, 1144].map((at) => [pda([Buffer.from([0, 0]), d.subarray(at, at + 32)], PYTH_PUSH), false, false]) : [];
       const state = { sqrt: u128(d, 253), liquidity: u128(d, 237), tick: d.readInt32LE(269), spacing, fee }, payA = q.a > 0, paid = payA ? q.a : q.b;
       // Raydium and PancakeSwap size the position on one token, at the price they see, and take what that needs of the
       // other up to a ceiling. Here the one is what the swap pays out and the other is what is left of the amount paid,
@@ -96,6 +100,7 @@ const raydium = (program: string, name: string) => async (pool: string, w: Buffe
       const [l, u, ext] = await fresh([lower, upper, extension]);
       // Byreal's arrays are small and grow as ticks are used, so opening one costs little; Raydium's and PancakeSwap's cost 0.05 SOL each.
       if (!byreal && (l?.owner !== program || u?.owner !== program)) throw new HttpError(400, NO_ARRAYS);
+      const created = new Set([lower, upper].filter((a, i) => [l, u][i]?.owner !== program)).size;
       // Which arrays are in use: the pool's own bitmap covers arrays starting within 512 arrays of zero, an extension
       // account the rest (states/pool.rs and states/tickarray_bitmap_extension.rs).
       const T = 512 * N, inside = (at: number) => at >= -T && at < T;
@@ -114,8 +119,8 @@ const raydium = (program: string, name: string) => async (pool: string, w: Buffe
         // The extension goes before the arrays when the swap reaches past the pool's own bitmap.
         const reach = found.every(inside) && inside(start(state.tick)) ? [] : [extension];
         ixs.push({ program, keys: [[q.owner, true, false], [config, false, false], [pool, false, true], [inAcc, false, true], [outAcc, false, true], [inVault, false, true], [outVault, false, true], [observation, false, true],
-          [TOKEN, false, false], [TOKEN_2022, false, false], [MEMO, false, false], [inMint, false, false], [outMint, false, false], ...[...reach, ...found.map(array)].map((a): Ix["keys"][number] => [a, false, true])],
-          data: Buffer.concat([disc("swap_v2"), u64(plan.swap.amount), u64(plan.swap.minOut), u128le(0n), Buffer.from([1])]) });
+          [TOKEN, false, false], [TOKEN_2022, false, false], [MEMO, false, false], [inMint, false, false], [outMint, false, false], ...[...reach, ...found.map(array)].map((a): Ix["keys"][number] => [a, false, true]), ...oracles],
+          data: Buffer.concat([disc(oracles.length ? "swap_v3_dyn" : "swap_v2"), u64(plan.swap.amount), u64(plan.swap.minOut), u128le(0n), Buffer.from([1])]) });
       }
       const personal = pda(["position", unb58(q.signer)], program);
       // Raydium and Byreal no longer read the protocol position, and a key already in the transaction takes its place; PancakeSwap still creates it.
@@ -127,6 +132,8 @@ const raydium = (program: string, name: string) => async (pool: string, w: Buffe
         data: Buffer.concat([disc("open_position_with_token22_nft"), i32(plan.lower), i32(plan.upper), i32(lowStart), i32(highStart), u128le(0n), u64(max[0]), u64(max[1]), Buffer.from([0]), byreal ? Buffer.from([0]) : Buffer.from([1, payA ? 0 : 1])]) });
       return {
         ixs, swapAt: plan.swap ? 0 : null, addAt: [ixs.length - 1], range: [tickSqrt(plan.lower), tickSqrt(plan.upper)], s0: Number(state.sqrt) / Q64, depth: plan.depth, watch: [pool, personal], slip: hold,
+        // Byreal opens a tick array nobody has used yet; its rent stays with the pool's array, not with the position.
+        note: byreal && created ? `This opening also opens ${created === 1 ? "a part" : "two parts"} of the pool's price range no position has used yet, about 0.0026 SOL each, counted in the rent; closing the position does not return that part.` : undefined,
         verify([w1, p]) {
           if (!w1 || !p || p.readInt32LE(73) !== plan.lower || p.readInt32LE(77) !== plan.upper || u128(p, 81) === 0n) throw new HttpError(502, "The simulated position did not end in the planned range, so nothing was prepared.");
           return { s1: Number(u128(w1, 253)) / Q64 };
@@ -639,7 +646,9 @@ export async function prepareOpen(pool: string, owner: string, q: { pay: string;
   // Try again, twice at most, on the depth the simulated swap met, and keep whichever leaves least in the wallet.
   for (let i = 0, last = best; i < 2 && best.left > 0.006 && best.built.depth > 0; i++) {
     const aToB = last.sold[0] > 0, met = ((aToB ? last.sold[0] : last.sold[1]) * (1 - venue.fee)) / (aToB ? 1 / last.s1 - 1 / last.built.s0 : last.s1 - last.built.s0);
-    const again = await attempt(met > 0.5 * last.built.depth && met < 2 * last.built.depth ? met : undefined).catch(() => null);
+    // A pool can fill a swap from more than its liquidity at the price (Byreal's bbSOL/SOL met ten times it), so any
+    // depth from half the planned one up is taken.
+    const again = await attempt(met > 0.5 * last.built.depth && met < 100 * last.built.depth ? met : undefined).catch(() => null);
     if (!again) break;
     if ((last = again).left < best.left) best = again;
   }
