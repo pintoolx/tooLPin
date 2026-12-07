@@ -5,6 +5,7 @@ import type { Move, WalletPosition, WalletView } from "../lib/types.js";
 import { rangeAround } from "../lib/engine.js";
 import { DIMENSIONS } from "../lib/rating.js";
 import { ratingCell } from "./rating.js";
+import { walletIncentives } from "./incentives.js";
 import { $, api, app, esc, message, ok, pct, sig, usd } from "./util.js";
 
 // Wallet Standard discovery, the protocol Phantom, Solflare, Backpack and others announce themselves with.
@@ -90,6 +91,7 @@ export async function renderWallet(address?: string) {
     </section>
     <section class="summary" id="wallet-stats"></section>
     <p class="muted" id="wallet-status" role="status">Reading the wallet's positions from Solana…</p>
+    <section class="panel" id="wallet-inc" hidden></section>
     <section class="positions" id="wallet-list"></section>`;
   if (mine) $("wallet-off").addEventListener("click", () => { remember(null); location.hash = "#/wallet"; });
   // A pasted address can be kept too, for a browser with no wallet in it: the header and the front page then lead here.
@@ -106,7 +108,7 @@ export async function renderWallet(address?: string) {
   const here = () => location.hash.startsWith(`#/wallet/${address}`); // false once the visitor has moved on
   try {
     const v = await api<WalletView>(`/api/wallet/${encodeURIComponent(address)}`);
-    if (here()) paint(v);
+    if (here()) { paint(v); walletIncentives(address); }
   } catch (e) { if (here()) $("wallet-status").textContent = `Could not read this wallet: ${message(e)}`; }
 }
 
@@ -245,7 +247,7 @@ export function insights(p: WalletPosition): { tone: "bad" | "warn" | "ok"; text
 function card(p: WalletPosition) {
   const range = p.lower == null || p.upper == null ? "Full range" : `${sig(p.lower)} to ${sig(p.upper)}`;
   const backtest = p.lower != null && p.upper != null ? `range=custom&lower=${p.lower}&upper=${p.upper}&deposit=${Math.round(p.valueUsd)}` : `range=full&deposit=${Math.round(p.valueUsd)}`;
-  return `<article class="panel position">
+  return `<article class="panel position" data-pool="${esc(p.pool.address)}">
     <div class="panel-head"><h2><a href="#/pool/${esc(p.pool.address)}">${esc(p.pool.name)}</a></h2>
       <span class="chip">${esc(p.venue)}</span><span class="chip ${p.inRange ? "accent" : "flag"}">${p.inRange ? "In range" : "Out of range"}</span>
       ${ratingCell(p.risk ?? undefined, true, "rating soon")}</div>

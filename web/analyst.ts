@@ -35,6 +35,9 @@ function show(e: AgentEvent) {
     trace.insertAdjacentHTML("beforeend", `<li class="note">${esc(e.text)}</li>`);
   } else if (e.type === "brief") {
     const { brief, steps } = e;
+    // The brief takes the top of the page; the steps that led to it fold away below.
+    $<HTMLDetailsElement>("an-trace-panel").open = false;
+    $("an-trace-title").textContent = `What it did: ${e.calls} tool call${e.calls === 1 ? "" : "s"} in ${e.seconds} seconds`;
     const evidence = (id: string, s: Step) => `<div class="evidence"><h3><span class="chip">${esc(id)}</span> ${esc(s.label)}</h3><dl class="kv">${s.figures.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join("")}</dl>${s.link ? `<a href="${esc(s.link)}">${s.link.startsWith("#/wallet") ? "Open the wallet's positions" : "Open this on the pool page"}</a>` : ""}</div>`;
     const removed = `<p class="muted">This passage was removed: it contained a figure that none of its cited results supports.</p>`;
     const card = (x: BriefItem, tag: string) => `<article class="panel pick"><span class="eyebrow">${tag}</span><h2><a href="#/pool/${esc(x.address)}">${esc(x.pool)}</a> <span class="chip">${esc(x.venue)}</span></h2>
@@ -62,7 +65,7 @@ function sync() {
 async function start() {
   const q = new URLSearchParams(goal);
   run.events = []; run.error = ""; run.kept = 0; run.busy = true; run.stop = new AbortController();
-  if (mounted()) { $("an-trace").innerHTML = ""; $("an-brief").innerHTML = ""; $("an-trace-panel").hidden = true; }
+  if (mounted()) { $("an-trace").innerHTML = ""; $("an-brief").innerHTML = ""; $("an-trace-panel").hidden = true; $<HTMLDetailsElement>("an-trace-panel").open = true; $("an-trace-title").textContent = "What it is doing"; }
   sync();
   try {
     const res = await fetch(`/api/analyst?${q}`, { signal: run.stop.signal });
@@ -108,8 +111,8 @@ export async function renderAnalyst() {
       <div class="actions"><button class="primary" id="an-run" type="button">Run the analyst</button><button class="secondary" id="an-stop" type="button" hidden>Stop</button></div>
       <p class="muted" id="an-status" role="status"></p>
     </section>
-    <section class="panel" id="an-trace-panel" hidden><span class="eyebrow">Working</span><h2>What it is doing</h2><ol class="trace" id="an-trace" aria-live="polite"></ol></section>
-    <div id="an-brief"></div>`;
+    <div id="an-brief"></div>
+    <details class="panel" id="an-trace-panel" open hidden><summary><h2 id="an-trace-title">What it is doing</h2></summary><ol class="trace" id="an-trace" aria-live="polite"></ol></details>`;
   const form = $<HTMLFormElement>("an-form");
   form.addEventListener("submit", (e) => e.preventDefault());
   form.addEventListener("change", () => { for (const k of Object.keys(goal) as (keyof typeof goal)[]) goal[k] = (form.elements.namedItem(k) as HTMLInputElement).value; });

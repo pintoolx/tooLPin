@@ -40,7 +40,11 @@ export async function api<T>(path: string): Promise<T> {
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const FLAG_LABEL: Record<Flag["id"], string> = { history: "short history", tvl: "TVL suspect", new: "new" };
-export const flags = (p: { flags: Flag[] }) => p.flags.map((f) => `<span class="chip flag" title="${esc(f.text)}">${FLAG_LABEL[f.id]}</span>`).join(" ");
+// ponytail: asked once per page load and not awaited; pool lists take longer to arrive than this in-memory answer.
+let incentivePools = new Set<string>();
+fetch("/api/incentives?live=1").then((r) => r.json()).then((a: string[]) => { incentivePools = new Set(a); }).catch(() => {});
+export const flags = (p: { flags: Flag[]; address?: string }) => [...p.flags.map((f) => `<span class="chip flag" title="${esc(f.text)}">${FLAG_LABEL[f.id]}</span>`),
+  ...(p.address && incentivePools.has(p.address) ? [`<span class="chip accent" title="A sponsor pays this pool's in-range LPs a reward on top of fees.">Incentive</span>`] : [])].join(" ");
 export const feeCell = (c: Pick<ChainInfo, "feeRate" | "verified">) => (ok(c.feeRate) ? `${(c.feeRate * 100).toFixed(c.feeRate < 0.001 ? 3 : 2)}%${c.verified === false ? "*" : ""}` : "n/a");
 
 /** Whether US equities are in the regular session right now (holidays not considered). */

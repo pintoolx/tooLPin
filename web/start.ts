@@ -4,6 +4,8 @@ import { lpable, lpFees, feeYield, venue } from "./home.js";
 import { rank, ratingCell } from "./rating.js";
 import { $, api, app, esc, message, ok, pct, usd } from "./util.js";
 import { savedWallet } from "./wallet.js";
+import { ago } from "./talk.js";
+import type { Post } from "../lib/types.js";
 
 const PRESETS: [label: string, query: string][] = [
   ["$1,000 in SOL, BTC or ETH pairs for 30 days, low risk", "deposit=1000&days=30&assets=major&appetite=low"],
@@ -45,7 +47,12 @@ export async function renderStart() {
         <p class="muted">An AI analyst screens pools, backtests ranges and checks its own pick on days it did not see. Pick a goal to start from:</p>
         <ul class="presets">${PRESETS.map(([label, q]) => `<li><a href="#/analyst?${q}">${esc(label)}</a></li>`).join("")}</ul>
       </article>
+    </section>
+    <section class="panel strip">
+      <p><strong>Run a token?</strong> Pay a pool's LPs by the second, in proportion to their liquidity at the price. <a href="#/incentives">Start an incentive</a></p>
+      <p id="start-talk"><strong>Talk:</strong> <span class="muted">every pool page has a thread.</span> <a href="#/talk">All posts</a></p>
     </section>`;
+  latestPost();
   let pools: TopPool[], risk: Record<string, PoolRisk>;
   try { ({ pools, risk } = await api<{ pools: TopPool[]; risk: Record<string, PoolRisk> }>("/api/top")); }
   catch (e) { $("start-example").innerHTML = `<p class="muted">Could not load pools: ${esc(message(e))}</p>`; return; }
@@ -90,4 +97,12 @@ function finder(pools: TopPool[], risk: Record<string, PoolRisk>) {
       || `<li class="muted">No listed pool over $100K holds ${esc(t.toUpperCase())}. <a href="#/pools?q=${encodeURIComponent(t)}">Search every pool for it</a></li>`;
     if (list.length > 5) out.insertAdjacentHTML("beforeend", `<li class="muted">${list.length - 5} more: <a href="#/pools?q=${encodeURIComponent(t)}">search all pools for ${esc(t.toUpperCase())}</a>. Pairs with SOL, BTC, ETH or a dollar token come first, then the best rated.</li>`);
   };
+}
+
+/** The newest post anyone can read, under the four ways in. */
+async function latestPost() {
+  const t = await api<{ posts: Post[] }>("/api/talk").catch(() => null), p = t?.posts.find((x) => x.text && !x.hidden && !x.collapsed);
+  const el = document.getElementById("start-talk");
+  if (!p || !el) return;
+  el.innerHTML = `<strong>Latest in Talk:</strong> <a href="#/pool/${esc(p.pool)}">${esc(p.name)}</a>, "${esc(p.text!.length > 140 ? `${p.text!.slice(0, 140)}…` : p.text!)}" <span class="muted">${ago(p.at)}</span> <a href="#/talk">All posts</a>`;
 }

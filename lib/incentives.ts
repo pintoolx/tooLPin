@@ -177,6 +177,8 @@ export interface Campaign {
   farm: string; pool: string; exclude: string[]; float: string; created: string; at: number; shift: number; fees: string;
   /** The stream as the sponsor set it, kept for display after a stop resets the farm's curve. */
   plan: { start: number; end: number; rps: string; dec: number } | null;
+  /** Whether the last round found the stream running with tooLPin's key as delegate; unset until the first round. */
+  live?: boolean;
 }
 interface Round { farm: string; at: number; complete: number | null; moved: boolean; lps: number; posted: number; txs: string[]; note: string }
 mkdirSync(DIR, { recursive: true });
@@ -228,8 +230,9 @@ export const eligible = (s: Shares, exclude: string[]) => s.owners.filter((o) =>
 async function round(c: Campaign): Promise<Round> {
   const r: Round = { farm: c.farm, at: Date.now(), complete: null, moved: false, lps: 0, posted: 0, txs: [], note: "" };
   const f = await farm(c.farm), s = schedule(f), now = Date.now() / 1000;
+  c.live = false;
   if (f.delegate !== DELEGATE) return { ...r, note: "tooLPin's key is no longer the farm's delegate." };
-  const live = !!s && now < s.end, list = await entries(f), want = new Map<string, bigint>();
+  const live = (c.live = !!s && now < s.end), list = await entries(f), want = new Map<string, bigint>();
   if (live) {
     let m = await shares(c.pool);
     for (let i = 0; i < 3 && m.moved; i++) m = await shares(c.pool); // a busy pool moves often: read again, at once
@@ -277,6 +280,8 @@ export async function rounds10() {
 }
 
 // ---- What the site shows, and the transactions anyone may ask for
+/** Pools with a stream running or about to start, from memory: cheap enough for every pool list to ask. */
+export const livePools = () => [...new Set(Object.values(campaigns).filter((c) => c.live !== false && c.plan && Date.now() / 1000 < c.plan.end).map((c) => c.pool))];
 export interface CampaignView {
   name: string; tvlUsd: number | null; symbol: string; priceUsd: number | null; mine: { unclaimed: string; earned: string } | null;
   farm: string; pool: string; admin: string; mint: string; decimals: number; start: number | null; end: number | null; perWeek: string; dec: number;

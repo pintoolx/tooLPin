@@ -231,10 +231,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .header .tabs { align-self: center; }
 @media (max-width: 560px) {
   .header { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-  /* One row that scrolls sideways, cut off at the screen's edge to show there is more: five tabs stacked in two columns took a third of a phone's first screen. */
-  .header .tabs { margin-inline: -16px; padding: 0 16px 4px; gap: 8px; overflow-x: auto; scrollbar-width: none; border: 0; border-radius: 0; box-shadow: none; display: flex; }
-  .header .tabs a { flex: 0 0 auto; min-height: 44px; display: grid; place-items: center; padding: 8px 14px; border: 2px solid var(--ink); border-radius: 8px; box-shadow: 0 2px 0 var(--ink); text-align: center; }
+  /* Every tab in view, wrapped onto two rows, rather than a sideways scroll that hid the last ones. */
+  .header .tabs { gap: 8px; border: 0; border-radius: 0; box-shadow: none; display: flex; flex-wrap: wrap; }
+  .header .tabs a { flex: 1 0 auto; min-height: 40px; display: grid; place-items: center; padding: 6px 10px; font-size: 14px; border: 2px solid var(--ink); border-radius: 8px; box-shadow: 0 2px 0 var(--ink); text-align: center; }
   .header .tabs > * + * { border-left: 2px solid var(--ink); }
+}
+@media (max-width: 380px) {
+  .header .tabs { gap: 6px; }
+  .header .tabs a { padding: 6px 7px; font-size: 13px; }
 }
 
 .panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
@@ -298,7 +302,11 @@ tbody tr:last-child td { border-bottom: 0; }
 }
 
 @media (pointer: coarse) {
-  .segmented.range button { min-height: 44px; }
+  .segmented.range button, .segmented button { min-height: 44px; }
+  /* A finger needs about 44px: the footer's links and folded sections get the height without changing how they look. */
+  .links a { display: inline-block; padding-block: 12px; }
+  details > summary { padding-block: 12px; }
+  th button { min-height: 44px; }
 }
 #new-radar { margin-top: 16px; }
 #new-radar summary { cursor: pointer; font-weight: 600; }
@@ -401,6 +409,8 @@ th[aria-sort="ascending"] button::after { content: " \25B4"; }
 
 /* Analyst page */
 .backtest-form .field.note { flex: 1 1 100%; }
+#an-trace-panel > summary { cursor: pointer; }
+#an-trace-panel > summary h2 { display: inline; margin: 0; }
 .trace { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .trace li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; }
 .trace li.pending { color: var(--muted); border-style: dashed; }
@@ -483,6 +493,11 @@ h3.pair { margin: 24px 0 0; font-size: 16px; }
 .example .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px 24px; margin: 12px 0 16px; }
 .example .big { color: var(--ink); font-size: 40px; font-weight: 700; line-height: 1.1; margin: 6px 0; font-variant-numeric: tabular-nums; }
 .example .big.bad { color: var(--bad); }
+.picks { display: flex; flex-wrap: wrap; gap: 6px; }
+.picks .chip { cursor: pointer; min-height: 32px; }
+.picks .chip[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.strip { display: grid; gap: 8px; margin-top: 16px; }
+.strip p { margin: 0; overflow-wrap: anywhere; }
 .paths { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 16px; }
 .path h2 { font-size: 20px; margin: 4px 0 8px; }
 .path .actions { margin-top: 12px; }

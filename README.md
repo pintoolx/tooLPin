@@ -50,8 +50,9 @@ week by default), to every LP in the pool in proportion to their liquidity at th
 not know about tooLPin: each one's share builds up in the farm, and they claim it (or anyone
 presses "Claim for every LP") straight into their own wallet. The sponsor can leave addresses out,
 such as its own liquidity, and can stop the stream and take back what is not yet released at any
-time. The pool page shows a running campaign above "Open a position"; every campaign, with each
-LP's stake, every measurement round and the accounts to check on Solana, is under Incentives.
+time. The pool page shows a running campaign above "Open a position", pool lists tag the pool, and
+My positions lists what each campaign has paid the wallet with a Claim button; every campaign, with
+each LP's stake, every measurement round and the accounts to check on Solana, is under Incentives.
 
 **Rating.** Every pool on the overview and every tokenized stock pool is rated in the background
 and again each day; any other pool is rated when its page is opened, and the grade is kept. A pool gets a letter, S (best) to F, for each of four questions an LP asks,

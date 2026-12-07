@@ -136,7 +136,7 @@ createServer(async (req, res) => {
     const camp = url.pathname.match(/^\/api\/incentives(?:\/([^/]+))?(?:\/([a-z-]+))?$/);
     if (camp) {
       const [, id, act] = camp, json = (v: unknown) => send(200, "application/json", JSON.stringify(v));
-      if (req.method === "GET" && !id) return json(await inc.list(q.pool, q.owner));
+      if (req.method === "GET" && !id) return json(q.live ? inc.livePools() : await inc.list(q.pool, q.owner));
       if (req.method === "GET" && id === "quote") return json(await inc.quote(q.pool, q.mint, Number(q.days)));
       if (req.method === "GET" && id && !act) { if (!data.isAddress(id)) throw new HttpError(400, "Not a Solana address."); return json(await inc.detail(id)); }
       if (req.method === "POST") {

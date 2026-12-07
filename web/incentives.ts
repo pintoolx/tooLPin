@@ -93,6 +93,28 @@ export async function wireIncentives(pool: string) {
   await paint();
 }
 
+// ---- My positions: what sponsors pay the wallet, and a tag on each position in a pool with a stream
+export async function walletIncentives(owner: string) {
+  const cs = await api<CampaignView[]>(`/api/incentives?owner=${owner}`).catch(() => [] as CampaignView[]);
+  const box = document.getElementById("wallet-inc"), me = owner === savedWallet();
+  if (!box) return;
+  for (const c of cs.filter((x) => ["Live", "Starts soon"].includes(state(x))))
+    document.querySelectorAll(`#wallet-list [data-pool="${c.pool}"] .panel-head h2`).forEach((h) => h.insertAdjacentHTML("afterend", `<a class="chip accent" href="#/incentive/${esc(c.farm)}">Incentive</a>`));
+  const paint = (list: CampaignView[]) => {
+    const mine = list.filter((c) => c.mine);
+    box.hidden = !mine.length;
+    box.innerHTML = `<span class="eyebrow">Incentives</span><h2>What sponsors pay this wallet</h2>
+      ${mine.map((c) => `<div class="inc" data-farm="${esc(c.farm)}">
+        <p><a href="#/incentive/${esc(c.farm)}"><strong>${esc(c.name)}</strong></a> · ${state(c)} · ${weekly(c)}</p>
+        <p>Earned ${units(c.mine!.earned, c.decimals)} ${esc(c.symbol)}, of which ${units(c.mine!.unclaimed, c.decimals)} ${esc(c.symbol)} is yours to claim.</p>
+        ${me && c.mine!.unclaimed !== "0" ? `<div class="actions"><button type="button" class="secondary" data-act="claim">Claim</button></div>` : ""}
+        <p class="muted" role="status"></p></div>`).join("")}
+      <p class="muted">A wallet's stake is its liquidity at the price, set about every 10 minutes; liquidity out of range earns nothing.${me ? "" : " Only the wallet itself claims here; anyone can send every LP's reward from a campaign's page."}</p>`;
+  };
+  paint(cs);
+  wireActs(box, async () => paint(await api<CampaignView[]>(`/api/incentives?owner=${owner}`).catch(() => cs)));
+}
+
 // ---- #/incentives: every campaign, and the form that starts one
 export async function renderIncentives() {
   const pre = new URLSearchParams(location.hash.split("?")[1] ?? "").get("pool") ?? "";
@@ -101,13 +123,15 @@ export async function renderIncentives() {
       <p>A sponsor, often a token's team, puts up a reward for a pool. It streams to the pool's LPs in proportion to their liquidity at the price, for as long as the sponsor sets. LPs need do nothing but provide liquidity, and claim when they like.</p></section>
     <section class="panel"><span class="eyebrow">Campaigns</span><h2>Running and past</h2><div id="inc-list"><p class="muted">Reading…</p></div></section>
     <section class="panel" id="inc-start"><span class="eyebrow">Sponsor</span><h2>Start a campaign</h2>
-      <form id="inc-form" class="talk-form">
-        <label class="field">Pool address <input name="pool" required value="${esc(pre)}" placeholder="The pool's address, as on its tooLPin page" spellcheck="false"></label>
-        <label class="field">Reward token (mint address) <input name="mint" required value="${USDC}" spellcheck="false"></label>
-        <label class="field">Amount, in tokens <input name="amount" required inputmode="decimal" placeholder="e.g. 500"></label>
-        <label class="field">Days <input name="days" type="number" min="1" max="90" value="7" required></label>
-        <label class="field">Leave out (one address per line, up to 12: your own liquidity, a market maker…) <textarea name="exclude" rows="3" spellcheck="false"></textarea></label>
-        <div class="actions"><button type="button" id="inc-quote">Check the pool</button></div>
+      <form id="inc-form" class="backtest-form">
+        <fieldset><legend class="eyebrow">Pool and reward</legend>
+          <label class="field wide"><span class="eyebrow">Pool address</span><input name="pool" required value="${esc(pre)}" placeholder="The address in the pool page's link" spellcheck="false" autocomplete="off"><span class="muted" id="inc-pool"></span></label>
+          <label class="field wide"><span class="eyebrow">Reward token, by mint address</span><input name="mint" required value="${USDC}" spellcheck="false" autocomplete="off"><span class="picks" id="inc-picks"></span></label>
+          <label class="field"><span class="eyebrow">Amount, in tokens</span><input name="amount" required inputmode="decimal" placeholder="e.g. 500"></label>
+          <label class="field"><span class="eyebrow">Days</span><input name="days" type="number" min="1" max="90" value="7" required></label>
+          <label class="field note talk-form"><span class="eyebrow">Leave out, optional: one address per line, up to 12 (your own liquidity, a market maker)</span><textarea name="exclude" rows="3" spellcheck="false"></textarea></label>
+        </fieldset>
+        <div class="actions"><button type="button" class="secondary" id="inc-quote">Check the pool</button></div>
         <div id="inc-plan"></div>
       </form>
       <p class="muted">${HOW} You stay the farm's admin: you can stop it and take back what is not released, or replace tooLPin's key, at any time. Kamino's farms program charges nothing; your campaign runs under a global config of your own.</p>
@@ -119,6 +143,31 @@ export async function renderIncentives() {
 
   const form = $("inc-form") as HTMLFormElement, plan = $("inc-plan"), v = (k: string) => (form.elements.namedItem(k) as HTMLInputElement).value.trim();
   let q: Quote | null = null;
+  // The reward is often one of the pool's own tokens: offer them, and USDC, as one-tap picks.
+  const picks = (list: { mint: string; symbol: string }[]) => {
+    const seen = new Set<string>(), mint = form.elements.namedItem("mint") as HTMLInputElement;
+    $("inc-picks").innerHTML = list.filter((t) => !seen.has(t.mint) && seen.add(t.mint)).map((t) => `<button type="button" class="chip" data-mint="${esc(t.mint)}" aria-pressed="${t.mint === mint.value.trim()}">${esc(t.symbol)}</button>`).join(" ");
+  };
+  const usdc = { mint: USDC, symbol: "USDC" };
+  const named = async () => {
+    const a = v("pool"), out = $("inc-pool");
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(a)) { out.textContent = ""; picks([usdc]); return; }
+    out.textContent = "Reading the pool…";
+    try {
+      const p = await api<{ name: string; tvlUsd: number; dex: { name: string }; chain: { venue?: string | null }; base: { mint: string; symbol: string }; quote: { mint: string; symbol: string } }>(`/api/pool/${a}`);
+      out.textContent = `${p.name} on ${p.chain.venue ?? p.dex.name}, ${usd(p.tvlUsd)} of liquidity`;
+      picks([p.base, p.quote, usdc]);
+    } catch (e) { out.textContent = message(e); picks([usdc]); }
+  };
+  (form.elements.namedItem("pool") as HTMLInputElement).addEventListener("change", named);
+  (form.elements.namedItem("mint") as HTMLInputElement).addEventListener("input", () => $("inc-picks").querySelectorAll<HTMLElement>("[data-mint]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mint === v("mint")))));
+  $("inc-picks").onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-mint]");
+    if (!b) return;
+    const mint = form.elements.namedItem("mint") as HTMLInputElement;
+    mint.value = b.dataset.mint!; mint.dispatchEvent(new Event("input"));
+  };
+  named();
   $("inc-quote").onclick = async () => {
     plan.innerHTML = `<p class="muted">Measuring the pool's LPs from Solana…</p>`;
     try {

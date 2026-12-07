@@ -110,7 +110,7 @@ export async function renderPool(address: string) {
   app.innerHTML = `
     <p>${from ? `<a href="${esc(nav.from)}">Back to ${from[1]}</a>` : `<a href="${p.stock ? "#/stocks" : "#/market"}">Back to ${p.stock ? "tokenized stocks" : "market today"}</a>`}</p>
     <section class="page-head">
-      <div class="pool-title"><h1>${esc(p.name)}</h1><span class="chip accent">${esc(c.venue ?? p.dex.name)}</span><span class="chip">${MODEL[c.kind]}</span>${p.stock ? `<span class="chip accent">${esc(p.stock.type)}: ${esc(p.stock.symbol)}</span>` : ""} ${flags(p)}</div>
+      <div class="pool-title"><h1>${esc(p.name)}</h1><span class="chip accent">${esc(c.venue ?? p.dex.name)}</span><span class="chip">${MODEL[c.kind]}</span>${p.stock ? `<span class="chip accent">${esc(p.stock.type)}: ${esc(p.stock.symbol)}</span>` : ""} ${flags({ flags: p.flags })}</div>
       <span class="mono">${esc(p.address)}</span>
       <div class="actions">${venueLink}<a href="https://solscan.io/account/${esc(p.address)}" target="_blank" rel="noopener">See the account on Solscan</a><button type="button" class="watch" id="pool-watch"></button></div>
       ${p.flags.map((f) => (f.id === "history" ? `<p class="muted">${esc(f.text)}</p>` : `<div class="notice">${esc(f.text)}</div>`)).join("")}

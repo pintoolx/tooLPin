@@ -15,7 +15,7 @@ async function post<T>(path: string, body: object = {}): Promise<T> {
   return d;
 }
 
-const ago = (t: number) => {
+export const ago = (t: number) => {
   const s = (Date.now() - t) / 1000;
   return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
 };
