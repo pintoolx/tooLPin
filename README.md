@@ -470,8 +470,14 @@ the tests all load the same compiled module.
   the bytes it is handed.
 - Positions are never moved automatically. That would need custody, or a delegated key limited by
   a program (Arcadia's approach on EVM), and neither is built.
-- No incentive campaign has run with real money yet: we hold no funded wallet. The flow was checked
-  on Kamino's deployed program in LiteSVM, and in the browser against it with a test wallet.
+- No incentive campaign has run with real money yet. The flow was checked on Kamino's deployed
+  program in LiteSVM, and in the browser against it with a test wallet. The first real attempt, on
+  2026-12-08, created its farm and then stopped at the reward, because the wallet held no USDC.
+  Since then the site checks the reward and the SOL before anything is signed. If a farm never got
+  its reward, the sponsor's next campaign uses it.
+- The rent for a campaign's farm, about 0.043 SOL, does not come back, and neither does the rent
+  for the settings account a sponsor's first campaign makes, about 0.012 SOL. Kamino's farms
+  program has no instruction to close either account. The rent for LP entries does come back.
 - Incentive stakes are measured every 10 minutes, so liquidity that comes and goes between rounds is
   not counted, and liquidity there at a round counts until the next. Wallets that hold a position
   NFT are found once per position and kept a day; on a pool with hundreds of in-range NFT positions

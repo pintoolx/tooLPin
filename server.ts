@@ -141,7 +141,7 @@ createServer(async (req, res) => {
       if (req.method === "GET" && id && !act) { if (!data.isAddress(id)) throw new HttpError(400, "Not a Solana address."); return json(await inc.detail(id)); }
       if (req.method === "POST") {
         const b = await body(req), s = (k: string) => String(b[k] ?? "");
-        if (id === "farm") return json(await inc.prepareFarm(s("sponsor"), s("farm"), s("config")));
+        if (id === "farm") return json(await inc.prepareFarm(s("sponsor"), s("farm"), s("config"), b as unknown as inc.Plan));
         if (id === "reward") return json(await inc.prepareReward(s("sponsor"), s("farm"), b as unknown as inc.Plan));
         if (id && data.isAddress(id)) {
           if (act === "register") return json(await inc.register(id));

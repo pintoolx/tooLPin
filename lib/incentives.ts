@@ -122,10 +122,18 @@ export function rate(amount: bigint, seconds: number): { rps: bigint; dec: numbe
 // ---- Making a campaign: two transactions the sponsor signs.
 // First: the farm (and the sponsor's own global config, unless it has one), with the sponsor as its first delegate,
 // handed at once to tooLPin's key, and harvesting open to anyone (to the LP's own account only).
-export async function prepareFarm(sponsor: string, farmKey: string, configKey: string) {
+export async function prepareFarm(sponsor: string, farmKey: string, configKey: string, p: Plan) {
   if (!DELEGATE) throw new HttpError(503, "This server has no incentive key, so it cannot run campaigns.");
   if (![sponsor, farmKey, configKey].every(isAddress)) throw new HttpError(400, "Give the sponsor's wallet and the two new account keys.");
-  const own = await rpc("getProgramAccounts", [FARMS, { encoding: "base64", filters: [{ dataSize: 2136 }, memcmp(8, sponsor)], dataSlice: { offset: 0, length: 0 } }]);
+  const { amount, days, entries } = planOf(p);
+  const [own, reuse, rent] = await Promise.all([
+    rpc("getProgramAccounts", [FARMS, { encoding: "base64", filters: [{ dataSize: 2136 }, memcmp(8, sponsor)], dataSlice: { offset: 0, length: 0 } }]),
+    unfunded(sponsor), rentFor(920),
+  ]);
+  // Everything the two transactions take, checked before the first is signed: Kamino keeps the farm's rent for good.
+  const accounts = (reuse ? 0n : await rentFor(8336)) + (own.length ? 0n : await rentFor(2136));
+  await enough(sponsor, p.mint, amount, accounts + floatFor(entries, days, rent) + 4n * FEE);
+  if (reuse) return { reuse };
   const config: string = own[0]?.pubkey ?? configKey, ixs: Ix[] = [];
   if (!own.length) ixs.push(create(sponsor, config, await rentFor(2136), 2136),
     ix("initialize_global_config", [[sponsor, true, true], [config, false, true], [pda(["authority", unb58(config)], FARMS), false, false], [SYSTEM, false, false]]));
@@ -137,6 +145,32 @@ export async function prepareFarm(sponsor: string, farmKey: string, configKey: s
 }
 
 export interface Plan { pool: string; mint: string; amount: string; days: number; exclude: string[]; entries: number }
+function planOf(p: Plan) {
+  if (!isAddress(p.pool) || !isAddress(p.mint)) throw new HttpError(400, "Give the pool and the reward token's mint.");
+  if (!Array.isArray(p.exclude) || p.exclude.length > 12 || !p.exclude.every(isAddress)) throw new HttpError(400, "Leave out at most 12 addresses.");
+  const days = Number(p.days), entries = Math.floor(Number(p.entries));
+  if (!(days >= 1 && days <= 90)) throw new HttpError(400, "Run a campaign for 1 to 90 days.");
+  if (!(entries >= 1 && entries <= 2000)) throw new HttpError(400, "Pay for 1 to 2,000 LP entries.");
+  if (!/^\d{1,20}$/.test(String(p.amount)) || BigInt(p.amount) <= 0n) throw new HttpError(400, "Give the amount in the token's smallest unit.");
+  return { amount: BigInt(p.amount), days, entries };
+}
+/** A farm this sponsor made with tooLPin that never got its reward, because the second transaction failed. The next
+ *  campaign uses it, so the farm's rent, which Kamino has no instruction to return, is not paid twice. */
+async function unfunded(sponsor: string): Promise<string | undefined> {
+  const list = await rpc("getProgramAccounts", [FARMS, { encoding: "base64", filters: [{ dataSize: 8336 }, memcmp(8, sponsor), memcmp(7328, DELEGATE!)], dataSlice: { offset: 7232, length: 8 } }]);
+  return list.find((a: any) => Buffer.from(a.account.data[0], "base64").readBigUInt64LE(0) === 0n)?.pubkey;
+}
+/** Refuses, before anything is signed, a campaign the wallet cannot pay for: the reward in its own token account, and
+ *  the SOL for rent, the float and fees. */
+async function enough(sponsor: string, mint: string, amount: bigint, lamports: bigint) {
+  const m = (await rpc("getAccountInfo", [mint, { encoding: "base64", dataSlice: { offset: 44, length: 1 } }])).value;
+  if (!m || ![TOKEN, TOKEN_2022].includes(m.owner)) throw new HttpError(400, "The reward mint is not a token.");
+  const dec = Buffer.from(m.data[0], "base64")[0], show = (v: bigint, d: number) => (Number(v) / 10 ** d).toLocaleString("en-US", { maximumFractionDigits: d });
+  const held = BigInt((await rpc("getTokenAccountBalance", [ata(sponsor, mint, m.owner)]).catch(() => null))?.value?.amount ?? 0);
+  if (held < amount) throw new HttpError(400, `The campaign pays ${show(amount, dec)} of the reward token and this wallet holds ${show(held, dec)}. Add the token to the wallet first. Nothing was signed.`);
+  const sol = BigInt((await rpc("getBalance", [sponsor])).value);
+  if (sol < lamports) throw new HttpError(400, `The campaign needs about ${show(lamports, 9)} SOL for rent, the float and fees, and this wallet holds ${show(sol, 9)} SOL. Nothing was signed.`);
+}
 /** What the float must hold: each entry's rent, and about two of tooLPin's transactions every 10 minutes. */
 export const floatFor = (entries: number, days: number, rent: bigint) => BigInt(entries) * (rent + FEE) + BigInt(days * 144 * 2) * FEE;
 // Second: the reward, its deposit and schedule, the float sent to tooLPin's key, and the memo that names the pool.
@@ -144,13 +178,9 @@ export async function prepareReward(sponsor: string, farmAddress: string, p: Pla
   const f = await farm(farmAddress);
   if (f.admin !== sponsor || f.delegate !== DELEGATE) throw new HttpError(400, "This farm is not one this sponsor made with tooLPin.");
   if (f.rewards) throw new HttpError(400, "This farm already has its reward.");
-  if (!isAddress(p.pool) || !isAddress(p.mint)) throw new HttpError(400, "Give the pool and the reward token's mint.");
-  if (!Array.isArray(p.exclude) || p.exclude.length > 12 || !p.exclude.every(isAddress)) throw new HttpError(400, "Leave out at most 12 addresses.");
-  const days = Number(p.days), entries = Math.floor(Number(p.entries));
-  if (!(days >= 1 && days <= 90)) throw new HttpError(400, "Run a campaign for 1 to 90 days.");
-  if (!(entries >= 1 && entries <= 2000)) throw new HttpError(400, "Pay for 1 to 2,000 LP entries.");
-  if (!/^\d{1,20}$/.test(String(p.amount)) || BigInt(p.amount) <= 0n) throw new HttpError(400, "Give the amount in the token's smallest unit.");
+  const { days, entries } = planOf(p);
   await shares(p.pool); // throws on a venue tooLPin cannot measure
+  await enough(sponsor, p.mint, BigInt(p.amount), floatFor(entries, days, await rentFor(920)) + 2n * FEE);
   const mint = (await rpc("getAccountInfo", [p.mint, { encoding: "base64", dataSlice: { offset: 0, length: 0 } }])).value;
   if (!mint || ![TOKEN, TOKEN_2022].includes(mint.owner)) throw new HttpError(400, "The reward mint is not a token.");
   const program = mint.owner, amount = BigInt(p.amount), start = Math.floor(Date.now() / 1000) + 90, end = start + Math.round(days * 86400);
@@ -327,11 +357,11 @@ export async function list(pool?: string, owner?: string): Promise<CampaignView[
 /** For the sponsor's form: the LPs who would earn now, the entries to pay for, and the SOL that goes with the campaign. */
 export async function quote(pool: string, mint: string, days: number) {
   if (!isAddress(pool) || !isAddress(mint)) throw new HttpError(400, "Give the pool and the reward token's mint.");
-  const [m, s, rent] = await Promise.all([rpc("getAccountInfo", [mint, { encoding: "base64", dataSlice: { offset: 44, length: 1 } }]), shares(pool), rentFor(920)]);
+  const [m, s, rent, farmRent, configRent] = await Promise.all([rpc("getAccountInfo", [mint, { encoding: "base64", dataSlice: { offset: 44, length: 1 } }]), shares(pool), rentFor(920), rentFor(8336), rentFor(2136)]);
   if (!m.value || ![TOKEN, TOKEN_2022].includes(m.value.owner)) throw new HttpError(400, "The reward mint is not a token.");
   const lps = eligible(s, []).length, entries = Math.min(2000, lps + Math.max(10, Math.ceil(lps / 2))), d = Math.min(90, Math.max(1, Number(days) || 7));
   const t = await cg(`/onchain/networks/solana/tokens/${mint}`, 3600).catch(() => null);
-  return { venue: s.venue, lps, entries, rent: String(rent), float: String(floatFor(entries, d, rent)), decimals: Buffer.from(m.value.data[0], "base64")[0], symbol: t?.data?.attributes?.symbol ?? null };
+  return { venue: s.venue, lps, entries, rent: String(rent), farmRent: String(farmRent), configRent: String(configRent), float: String(floatFor(entries, d, rent)), decimals: Buffer.from(m.value.data[0], "base64")[0], symbol: t?.data?.attributes?.symbol ?? null };
 }
 export async function detail(address: string) {
   const c = campaigns[address] ?? (await register(address));

@@ -76,6 +76,9 @@ async function handle(method, params) {
     case "simulateTransaction": { const s = svm.simulateTransaction(toKit(params[0])); if (s.err) return { context: { slot: 1 }, value: { err: "failed", logs: s.meta().logs() } };
       const post = new Map(s.postAccounts().map((x) => [x.address, x]));
       return { context: { slot: 1 }, value: { err: null, logs: s.meta().logs(), accounts: (params[1].accounts?.addresses ?? []).map((a) => post.has(a) ? { data: [Buffer.from(post.get(a).data).toString("base64"), "base64"] } : enc(a)) } }; }
+    case "getBalance": return { context: { slot: 1 }, value: Number(svm.getAccount(params[0]).lamports ?? 0) };
+    case "getTokenAccountBalance": if (!has(params[0])) throw new Error("could not find account");
+      return { context: { slot: 1 }, value: { amount: String(Buffer.from(svm.getAccount(params[0]).data).readBigUInt64LE(64)) } };
     case "sendTransaction": return run(params[0]);
     case "getSignaturesForAddress": return sent.filter((t) => t.keys.includes(params[0])).reverse().map((t) => ({ signature: t.signature, err: null, blockTime: t.at }));
     case "getTransaction": { const t = sent.find((x) => x.signature === params[0]);
@@ -101,9 +104,13 @@ const ok = (cond, text) => { console.log(cond ? "  ok  " : "  FAIL", text); if (
 const sample = await shares(POOL), lps = inc.eligible(sample, []), left = lps[1].owner; // leave out the second-largest LP
 console.log(`pool ${POOL.slice(0, 6)}: ${sample.owners.length} owners, ${lps.length} able to sign; leaving out ${left.slice(0, 6)}`);
 
-const t1 = await inc.prepareFarm(S.address, Fk.address, Gk.address);
-console.log(`tx1 ${Buffer.from(t1.transaction, "base64").length} bytes, cosigners ${t1.cosigners.length}`); run(t1.transaction);
 const AMOUNT = 700_000_000n, plan = { pool: POOL, mint: M.address, amount: String(AMOUNT), days: 7, exclude: [left], entries: 30 };
+const refused = await inc.prepareFarm(S.address, Fk.address, Gk.address, { ...plan, amount: "1000000001" }).then(() => "", (e) => e.message);
+ok(/holds 1,000/.test(refused), "a campaign larger than the wallet's reward balance is refused before anything is signed");
+const t1 = await inc.prepareFarm(S.address, Fk.address, Gk.address, plan);
+console.log(`tx1 ${Buffer.from(t1.transaction, "base64").length} bytes, cosigners ${t1.cosigners.length}`); run(t1.transaction);
+const again = await inc.prepareFarm(S.address, b58(randomBytes(32)), b58(randomBytes(32)), plan);
+ok(again.reuse === Fk.address, "a second attempt uses the farm whose reward never arrived");
 const t2 = await inc.prepareReward(S.address, Fk.address, plan);
 console.log(`tx2 ${Buffer.from(t2.transaction, "base64").length} bytes`); const k0 = lamports(K.address); run(t2.transaction);
 const c = await inc.register(Fk.address), rent = svm.minimumBalanceForRentExemption(920n);

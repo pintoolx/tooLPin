@@ -6,7 +6,7 @@ import { $, api, app, esc, message, pct, sig, usd } from "./util.js";
 import { b58, savedWallet, signAndSend, signOnly } from "./wallet.js";
 
 type Detail = Awaited<ReturnType<typeof detail>>;
-type Quote = { venue: string; lps: number; entries: number; rent: string; float: string; decimals: number; symbol: string | null };
+type Quote = { venue: string; lps: number; entries: number; rent: string; farmRent: string; configRent: string; float: string; decimals: number; symbol: string | null };
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const short = (a: string) => `${a.slice(0, 4)}…${a.slice(-4)}`;
 const units = (raw: string, dec: number) => sig(Number(raw) / 10 ** dec, 6);
@@ -175,6 +175,7 @@ export async function renderIncentives() {
       plan.innerHTML = `<p>${esc(q.venue)} pool, ${q.lps} LPs in range now who can sign. Reward token: ${esc(q.symbol ?? short(v("mint")))}, ${q.decimals} decimals.</p>
         <label class="field">LP entries to pay for (each LP needs one, ${sol(q.rent)} of rent, back to you when it closes) <input name="entries" type="number" min="1" max="2000" value="${q.entries}"></label>
         <p class="muted" id="inc-float"></p>
+        <p class="muted">The campaign's farm also takes ${sol(q.farmRent)} of rent, and a sponsor's first campaign takes ${sol(q.configRent)} more for its settings account. This rent does not come back, because Kamino's farms program cannot close these accounts. Before you sign anything, tooLPin checks that the wallet holds the reward and enough SOL for the whole campaign. If a farm never got its reward, your next campaign uses it, so you do not pay its rent twice.</p>
         <div class="actions"><button type="submit" class="primary">Create: two transactions in your wallet</button></div><p class="muted" role="status" id="inc-status"></p>`;
       const paintFloat = () => { const n = Number(v("entries")), days = Number(v("days"));
         $("inc-float").textContent = `Sent with the campaign to tooLPin's key: ${sol(n * (Number(q!.rent) + 5000) + days * 288 * 5000)}, for ${n} entries' rent and tooLPin's transaction fees. What each campaign uses is shown on its page.`; };
@@ -192,20 +193,25 @@ export async function renderIncentives() {
       const exclude = v("exclude").split(/\s+/).filter(Boolean);
       // The farm and the global config are new accounts: their keys are made here, used once to sign, and dropped.
       const keys = await Promise.all([0, 1].map(() => crypto.subtle.generateKey("Ed25519", false, ["sign", "verify"]) as Promise<CryptoKeyPair>));
-      const [farm, config] = await Promise.all(keys.map(async (k) => b58(new Uint8Array(await crypto.subtle.exportKey("raw", k.publicKey)))));
-      say("Step 1 of 2: the farm. Confirm in your wallet.");
-      const t1 = await post<{ transaction: string; cosigners: string[] }>("/api/incentives/farm", { sponsor, farm, config });
-      const signed = Uint8Array.from(await signOnly(sponsor, t1.transaction)), slots = signed[0], body = signed.slice(1 + 64 * slots), at = body[0] & 0x80 ? 5 : 4;
-      for (const c of t1.cosigners) {
-        const k = [...Array(slots).keys()].find((j) => b58(body.subarray(at + 32 * j, at + 32 * j + 32)) === c);
-        if (k === undefined) throw new Error("The wallet returned a different transaction, so it was not sent.");
-        signed.set(new Uint8Array(await crypto.subtle.sign("Ed25519", keys[c === farm ? 0 : 1].privateKey, body)), 1 + 64 * k);
+      let [farm, config] = await Promise.all(keys.map(async (k) => b58(new Uint8Array(await crypto.subtle.exportKey("raw", k.publicKey)))));
+      const want = { pool: v("pool"), mint: v("mint"), amount, days: Number(v("days")), exclude, entries: Number(v("entries")) };
+      say("Checking the wallet holds the reward and the SOL…");
+      const t1 = await post<{ transaction: string; cosigners: string[] } | { reuse: string }>("/api/incentives/farm", { sponsor, farm, config, ...want });
+      if ("reuse" in t1) { farm = t1.reuse; say("This wallet has a farm from an earlier attempt that never got its reward. Using it, so step 1 is skipped."); }
+      else {
+        say("Step 1 of 2: the farm. Confirm in your wallet.");
+        const signed = Uint8Array.from(await signOnly(sponsor, t1.transaction)), slots = signed[0], body = signed.slice(1 + 64 * slots), at = body[0] & 0x80 ? 5 : 4;
+        for (const c of t1.cosigners) {
+          const k = [...Array(slots).keys()].find((j) => b58(body.subarray(at + 32 * j, at + 32 * j + 32)) === c);
+          if (k === undefined) throw new Error("The wallet returned a different transaction, so it was not sent.");
+          signed.set(new Uint8Array(await crypto.subtle.sign("Ed25519", keys[c === farm ? 0 : 1].privateKey, body)), 1 + 64 * k);
+        }
+        await post("/api/send", { transaction: btoa(String.fromCharCode(...signed)) });
       }
-      await post("/api/send", { transaction: btoa(String.fromCharCode(...signed)) });
       say("Step 2 of 2: waiting for the farm to land, then the reward. Confirm in your wallet when asked.");
       let t2: { transaction: string } | null = null;
       for (let n = 0; n < 40 && !t2; n++) {
-        t2 = await post<{ transaction: string }>("/api/incentives/reward", { sponsor, farm, pool: v("pool"), mint: v("mint"), amount, days: Number(v("days")), exclude, entries: Number(v("entries")) })
+        t2 = await post<{ transaction: string }>("/api/incentives/reward", { sponsor, farm, ...want })
           .catch(async (err) => { if (!/No Kamino farm/.test(message(err))) throw err; await sleep(3000); return null; });
       }
       if (!t2) throw new Error("The farm has not landed after two minutes. Nothing more was sent.");
