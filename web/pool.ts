@@ -7,7 +7,7 @@ import { openPanel, wireOpen } from "./open.js";
 import { talkPanel, wireTalk } from "./talk.js";
 import { incentivePanel, wireIncentives } from "./incentives.js";
 import { badge, ratingPanel, summary } from "./rating.js";
-import { $, api, app, esc, feeCell, flags, message, MODEL, nav, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
+import { $, api, app, cssVar, esc, feeCell, flags, message, MODEL, nav, ok, pct, sig, signedPct, tone, usd, usSession } from "./util.js";
 
 // The venue's own page for a pool, where a position is opened. Each form was opened in a browser on 2026-12-07 and
 // landed on the pool it names; a venue without a checked form gets the explorer link only.
@@ -28,7 +28,7 @@ const BACK: [prefix: string, label: string][] = [["#/wallet/", "the wallet's pos
 declare const Chart: any;
 type Point = { x: number; y: number };
 
-const INK = "#0e0f28", ACCENT = "#2050f2", PINK = "#f22085", LINE = "rgb(171 184 206 / 0.5)", MUTED = "#4c5870";
+const INK = () => cssVar("--ink"), ACCENT = "#2050f2", PINK = "#f22085"; // INK is read when a chart draws, so it follows the theme
 let charts: any[] = [];
 
 function draw(id: string, type: string, datasets: object[], { y1 = false, yFmt, span, grace = 0 }: { y1?: boolean; yFmt: (v: number) => string; span: number; grace?: number | string }) {
@@ -37,12 +37,11 @@ function draw(id: string, type: string, datasets: object[], { y1 = false, yFmt, 
   const old = Chart.getChart(el);
   if (old) { charts.splice(charts.indexOf(old), 1); old.destroy(); }
   Chart.defaults.font.family = '"Space Grotesk", Inter, system-ui, sans-serif';
-  Chart.defaults.color = MUTED;
   const short = span < 3 * 86400;
   const tick = (v: number) => new Date(v * 1000).toLocaleString("en-US", short ? { month: "short", day: "numeric", hour: "numeric", timeZone: "UTC" } : { month: "short", day: "numeric", timeZone: "UTC" });
   const scales: Record<string, object> = {
-    x: { type: "linear", bounds: "data", grid: { color: LINE }, ticks: { maxTicksLimit: 8, callback: tick } },
-    y: { grid: { color: LINE }, grace, ticks: { callback: yFmt } },
+    x: { type: "linear", bounds: "data", ticks: { maxTicksLimit: 8, callback: tick } },
+    y: { grace, ticks: { callback: yFmt } },
   };
   if (y1) scales.y1 = { position: "right", grid: { display: false }, ticks: { callback: (v: number) => usd(v) }, beginAtZero: true };
   charts.push(new Chart(el, {
@@ -55,7 +54,7 @@ function draw(id: string, type: string, datasets: object[], { y1 = false, yFmt, 
   }));
 }
 const thin = <T>(rows: T[], max = 500): T[] => { const k = Math.ceil(rows.length / max); return k <= 1 ? rows : rows.filter((_, i) => i % k === 0 || i === rows.length - 1); };
-const line = (label: string, data: Point[], color: string, extra: object = {}) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: 2, ...extra });
+const line = (label: string, data: Point[], color: string | (() => string), extra: object = {}) => ({ label, data, borderColor: color, backgroundColor: color, borderWidth: 2, ...extra });
 const stat = (label: string, value: string, sub = "", cls = "") => `<div class="stat ${cls}"><span class="eyebrow">${label}</span><div class="value">${value}</div><div class="sub">${sub}</div></div>`;
 /** USD needed to move the price 1% against constant liquidity L: a readable unit for liquidity. */
 const moveCost = (L: number, p: { price: number; quoteUsd: number }) => L * Math.sqrt(p.price) * (Math.sqrt(1.01) - 1) * p.quoteUsd;

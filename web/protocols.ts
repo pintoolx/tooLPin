@@ -4,10 +4,10 @@ import { GRADES } from "../lib/rating.js";
 import type { PoolRisk, TopPool, VenueSeries } from "../lib/types.js";
 import { feeYield, lpable, lpFees, venue } from "./home.js";
 import { badge, summary } from "./rating.js";
-import { $, api, app, esc, feeCell, message, ok, pct, usd } from "./util.js";
+import { $, api, app, cssVar, esc, feeCell, message, ok, pct, usd } from "./util.js";
 
 declare const Chart: any;
-const COLORS = ["#2050f2", "#f22085", "#12804a", "#c2610a", "#6d3fd6", "#0e0f28", "#4c5870"];
+const COLORS = ["#2050f2", "#f22085", "#12804a", "#c2610a", "#6d3fd6", () => cssVar("--ink"), () => cssVar("--muted")];
 const median = (a: (number | null)[]) => { const s = a.filter(ok).sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : null; };
 const sum = (list: TopPool[], f: (p: TopPool) => number) => list.reduce((t, p) => t + f(p), 0);
 const family = (p: TopPool) => PROTOCOLS[venue(p)]?.family ?? venue(p);

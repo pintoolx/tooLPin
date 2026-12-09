@@ -10,6 +10,8 @@ export function $<T extends HTMLElement = HTMLElement>(id: string): T {
   return el as T;
 }
 export const app = $("app");
+/** A colour token from style.css, as the current theme sets it. */
+export const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 /** Where the visitor was before this page, as a hash, so a page can offer the way back to it. */
 export const nav = { from: "" };
 

@@ -8,6 +8,7 @@
 <link rel="icon" href="favicon.ico" sizes="32x32" type="image/x-icon">
 <link rel="preload" href="assets/space-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
+<script>/* Apply the saved theme, or the system's, before the first paint. */ try { document.documentElement.dataset.theme = localStorage.getItem("theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"); } catch {}</script>
 </head>
 <body>
 <div class="page">
@@ -25,7 +26,10 @@
       <a href="#/incentives" data-view="incentives">Incentives</a>
     </nav>
     <form class="search" id="search" role="search"><input name="q" type="search" placeholder="Search pools" aria-label="Search pools by token, pair or address" autocomplete="off" spellcheck="false"></form>
-    <a id="wallet-button" class="secondary" href="#/wallet">Connect wallet</a>
+    <div class="head-actions">
+      <button id="theme" class="secondary" type="button" aria-label="Dark mode" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/></svg></button>
+      <a id="wallet-button" class="secondary" href="#/wallet">Connect wallet</a>
+    </div>
   </header>
   <main id="app"><p class="muted">Loading…</p></main>
   <footer class="footer">

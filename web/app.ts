@@ -10,7 +10,7 @@ import { renderIncentive, renderIncentives } from "./incentives.js";
 import { paintButton, renderWallet } from "./wallet.js";
 import type { Pool, PoolRisk, StockAsset } from "../lib/types.js";
 import { ratingCell } from "./rating.js";
-import { $, api, app, esc, feeCell, flags, message, MODEL, nav, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
+import { $, api, app, cssVar, esc, feeCell, flags, message, MODEL, nav, ok, pct, signedPct, tone, usd, usSession } from "./util.js";
 
 function poolRow(p: Pool, risk: PoolRisk | undefined, pending: string, extra = "") {
   const turnover = p.tvlUsd > 0 ? p.volumeUsd.h24 / p.tvlUsd : null;
@@ -138,3 +138,20 @@ $<HTMLFormElement>("search").onsubmit = (e) => {
   const input = (e.target as HTMLFormElement).elements.namedItem("q") as HTMLInputElement, q = input.value.trim();
   if (q) { location.hash = `#/pools?q=${encodeURIComponent(q)}`; input.value = ""; input.blur(); }
 };
+
+// Dark mode. index.html applies the saved choice before the first paint; charts take their colours from the tokens.
+declare const Chart: any;
+const themeButton = $("theme");
+function paintTheme() {
+  themeButton.setAttribute("aria-pressed", String(document.documentElement.dataset.theme === "dark"));
+  Chart.defaults.color = cssVar("--muted");
+  Chart.defaults.borderColor = cssVar("--grid");
+  Object.values(Chart.instances).forEach((c: any) => c.update("none"));
+}
+themeButton.onclick = () => {
+  const theme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem("theme", theme); } catch {} // storage can be blocked; the choice then lasts until the page reloads
+  paintTheme();
+};
+paintTheme();
